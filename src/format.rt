@@ -119,10 +119,13 @@ impl<const N: usize> Message<N> {
 
 #[macro_export]
 macro_rules! format {
-    ($size:literal, $pattern:expr $(, $arg:expr)*) => {{
-        let mut formatter = $crate::template::Template::new($pattern, $crate::Message::<$size>::new());
-        $(formatter.argument(&$arg);)*
-        formatter.finish()
+    ($size:literal, $pattern:expr, $($name:ident = $arg:expr),+ $(,)?) => {{
+        let formatter = $crate::template::Template::new($pattern, $crate::Message::<$size>::new());
+        formatter.render($crate::arguments!($($name = $arg),+), true)
+    }};
+    ($size:literal, $pattern:expr $(, $arg:expr)* $(,)?) => {{
+        let formatter = $crate::template::Template::new($pattern, $crate::Message::<$size>::new());
+        formatter.render($crate::arguments!($($arg),*), true)
     }};
     ($size:literal; $($part:expr),+) => {{
         let mut message = $crate::Message::<$size>::new();

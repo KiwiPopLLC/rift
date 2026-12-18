@@ -144,5 +144,6 @@ pub mod derive;
 pub use derive::{FromError, ResultExt};
 pub mod format;
 pub use format::{Owned, render_pretty};
+pub mod arguments;
 pub mod template;
 pub use template::{Formatted, FormatError, FormatErrorKind};

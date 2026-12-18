@@ -1,3 +1,4 @@
+mod named;
 mod recovery;
 mod template;
 mod derive;
@@ -15,6 +16,8 @@ fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expecte
 }
 
 fn main() -> u8 {
+    let code = named::run();
+    if code != 0 { return code; }
     let code = recovery::run();
     if code != 0 { return code; }
     let code = template::run();

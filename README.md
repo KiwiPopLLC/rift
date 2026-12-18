@@ -147,8 +147,38 @@ The multi-argument forms of `anyhow!`, `ensure!` and `bail!` own up to
 format arguments on failure and preserves the original typed cause.
 The [template tests](tests/template.rt) cover these cases.
 
-Named or indexed placeholders, format specifiers and backtrace capture
-remain outside the current API.
+### Named and indexed messages
+
+```rattle
+rift::error_enum! {
+    enum RequestError {
+        #[error(b"HTTP {code}, retry={retry}")]
+        Status { code: u32, retry: bool },
+    }
+}
+
+fn main() -> u8 {
+    let msg = rift::format!(32, b"{file} at {line}", line = 8u32, file = b"config");
+    match msg { Ok(_) => 0, Err(_) => 1 }
+}
+```
+
+Use named arguments or a list of positional expressions. The same
+syntax works in `anyhow!`, `bail!`, `ensure!` and `with_context!`.
+Each expression is evaluated once even when a placeholder repeats.
+Indices start at zero. In `b"{1} {} {0}"`, the anonymous placeholder
+selects the first argument. Explicit indices leave that cursor unchanged.
+Names are case-sensitive ASCII identifiers. Unknown names report
+`MissingArgument` at the opening brace. Each explicit argument must be used.
+
+For struct-like variants in `error_enum!`, a single byte-string label
+can refer to the fields by name. Omit fields that should stay out of the
+message. Invalid placeholders render their formatting diagnostic, and
+insufficient capacity still leaves the caller's destination unchanged.
+The incremental `Template::argument` interface accepts only sequential
+placeholders. See the [named field tests](tests/named.rt).
+
+Format specifiers and backtrace capture remain open.
 
 ## Recovering a typed source
 
