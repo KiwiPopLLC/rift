@@ -1,3 +1,4 @@
+mod chain;
 use rift::{field, parse_u32, render, ParseIntError};
 
 fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expected: &[u8; M]) -> bool {
@@ -38,5 +39,7 @@ fn main() -> u8 {
     let outer = match nested { Err(e) => e, Ok(_) => return 12 };
     let count = match render(&outer, &mut message) { Ok(n) => n, Err(_) => return 13 };
     if !matches(&message, count, b"server: port: expected a decimal digit at byte 0") { return 14; }
-    0
+    let code = chain::check_chain();
+    if code != 0 { return code; }
+    chain::declarations()
 }

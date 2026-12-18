@@ -1,0 +1,94 @@
+use rift::{Report, Error, Text, Context, ParseIntError, render, parse_u32, Message};
+
+fn equal<E: Report, const M: usize>(error: &E, expected: &[u8; M]) -> bool {
+    let mut rendered = [0u8; 80];
+    let n = match render(error, &mut rendered) { Ok(n) => n, Err(_) => return false };
+    if n != M || n > 80 { return false; }
+    let mut i = 0usize;
+    while i < n {
+        if expected[i] != rendered[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn check(port: u32) -> Result<u32, Error<Text<'static, 4>>> {
+    rift::ensure!(port > 0, b"zero");
+    if port > 65535 { rift::bail!(b"high"); }
+    Ok(port)
+}
+
+fn expensive(n: &mut u32) -> &'static [u8; 4] {
+    *n += 1;
+    b"test"
+}
+
+struct Status { code: usize }
+impl Report for Status {
+    fn describe<const N: usize>(&self, output: &mut Message<N>) {
+        output.text(b"HTTP ");
+        output.decimal(self.code);
+    }
+}
+
+pub fn check_chain() -> u8 {
+    let error = match parse_u32(b"x8").context(b"port") {
+        Err(e) => e.context(b"server"),
+        Ok(_) => return 20,
+    };
+    if !equal(&error, b"server: port: expected a decimal digit at byte 0") { return 21; }
+    if !equal(&error.display(), b"server") { return 22; }
+    match error.root_cause() {
+        ParseIntError::InvalidDigit { offset: 0, byte: b'x' } => {},
+        _ => return 23,
+    }
+    let mut stack = error.chain();
+    if stack.len() != 3 { return 24; }
+    let top = match stack.next() { Ok(s) => s, Err(_) => return 25 };
+    let root = match stack.next_back() { Ok(s) => s, Err(_) => return 26 };
+    let middle = match stack.next() { Ok(s) => s, Err(_) => return 27 };
+    if !equal(&top, b"server") || !equal(&middle, b"port")
+        || !equal(&root, b"expected a decimal digit at byte 0") { return 28; }
+    if !stack.is_empty() { return 29; }
+    if let Ok(_) = stack.next_back() { return 30; }
+    if let Ok(_) = stack.next() { return 31; }
+    match error.as_ref().source().source() {
+        ParseIntError::InvalidDigit { .. } => {},
+        _ => return 32,
+    }
+    let mut calls = 0u32;
+    let ok = rift::with_context!(parse_u32(b"7"), expensive(&mut calls));
+    match ok { Ok(7) => {}, _ => return 33 }
+    if calls != 0 { return 34; }
+    let bad = rift::with_context!(parse_u32(b""), expensive(&mut calls));
+    match bad {
+        Err(e) => if !equal(&e, b"test: expected an unsigned integer") { return 35; },
+        Ok(_) => return 36,
+    }
+    if calls != 1 { return 37; }
+    match check(99) { Ok(99) => {}, _ => return 38 }
+    match check(0) { Err(e) => if !equal(&e, b"zero") { return 39; }, _ => return 40 }
+    match check(65536) { Err(e) => if !equal(&e, b"high") { return 41; }, _ => return 42 }
+    if !equal(&rift::anyhow!(b"offline"), b"offline") { return 43; }
+    let status = Error::new(Status { code: 503 }).context(b"request");
+    if !equal(&status, b"request: HTTP 503") { return 44; }
+    if status.into_inner().into_source().code != 503 { return 45; }
+    0
+}
+
+rift::error!(Missing, b"setting absent");
+rift::error!(Configuration, Missing, b"configuration");
+rift::error!(transparent Application, Configuration);
+
+pub fn declarations() -> u8 {
+    let source = Configuration::from(Missing {});
+    if !equal(source.source(), b"setting absent") { return 50; }
+    let app = Error::new(Application::from(source));
+    if !equal(&app, b"configuration: setting absent") { return 51; }
+    if app.chain().len() != 2 { return 52; }
+    if !equal(app.root_cause(), b"setting absent") { return 53; }
+    if !equal(&app.display(), b"configuration") { return 54; }
+    let cause = app.into_inner().into_source().into_source();
+    if !equal(&cause, b"setting absent") { return 55; }
+    0
+}

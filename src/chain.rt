@@ -1,0 +1,136 @@
+//! Context and sources are kept in their concrete types. Walking a chain
+//! borrows the error and never allocates a flattened list of strings.
+
+use crate::{Field, Message, Report};
+
+/// Implement this on an application error to expose its deepest typed cause.
+pub trait RootCause {
+    type Root;
+    fn root_cause(&self) -> &Self::Root;
+}
+
+#[derive(Drop)]
+pub struct Error<E> {
+    inner: E,
+}
+
+impl<E> Error<E> {
+    pub fn new(inner: E) -> Error<E> { Error { inner } }
+    pub fn as_ref(&self) -> &E { &self.inner }
+    pub fn into_inner(self) -> E { self.inner }
+
+    pub fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Error<Field<'a, E, M>> {
+        Error::new(Field { name: label, cause: self.inner })
+    }
+}
+
+impl<E: RootCause> Error<E> {
+    pub fn root_cause(&self) -> &E::Root { self.inner.root_cause() }
+}
+
+impl<E: RootCause> RootCause for Error<E> {
+    type Root = E::Root;
+    fn root_cause(&self) -> &E::Root { self.inner.root_cause() }
+}
+
+impl<'a, E: RootCause, const M: usize> RootCause for Field<'a, E, M> {
+    type Root = E::Root;
+    fn root_cause(&self) -> &E::Root { self.cause.root_cause() }
+}
+
+impl<'a, E, const M: usize> Field<'a, E, M> {
+    pub fn source(&self) -> &E { &self.cause }
+    pub fn into_source(self) -> E { self.cause }
+}
+
+impl<E: Report> Report for Error<E> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { self.inner.describe(out); }
+    fn depth(&self) -> usize { self.inner.depth() }
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        self.inner.describe_at(index, out);
+    }
+}
+
+impl<E: Report> Error<E> {
+    pub fn chain(&self) -> Chain<'_, E> { chain(&self.inner) }
+
+    pub fn display(&self) -> Frame<'_, E> {
+        Frame { source: &self.inner, index: 0 }
+    }
+}
+
+/// A borrowed literal works as a leaf without a format string parser.
+#[derive(Drop)]
+pub struct Text<'a, const M: usize> { pub bytes: &'a [u8; M] }
+
+impl<'a, const M: usize> Report for Text<'a, M> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self.bytes); }
+}
+
+impl<'a, const M: usize> RootCause for Text<'a, M> {
+    type Root = Text<'a, M>;
+    fn root_cause(&self) -> &Text<'a, M> { self }
+}
+
+impl<'a, const M: usize> Error<Text<'a, M>> {
+    pub fn msg(bytes: &'a [u8; M]) -> Error<Text<'a, M>> { Error::new(Text { bytes }) }
+}
+
+pub fn anyhow<'a, const M: usize>(bytes: &'a [u8; M]) -> Error<Text<'a, M>> {
+    Error::msg(bytes)
+}
+
+/// Import Context for the Result extension. Lazy labels use with_context!.
+pub trait Context<T, E> {
+    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>>;
+}
+
+impl<T, E> Context<T, E> for Result<T, E> {
+    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(source) => Err(Error::new(source).context(label)),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Frame<'a, E> { source: &'a E, index: usize }
+
+impl<'a, E: Report> Report for Frame<'a, E> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        self.source.describe_at(self.index, out);
+    }
+}
+
+#[derive(Drop)]
+pub struct End {}
+
+#[derive(Drop)]
+pub struct Chain<'a, E> {
+    source: &'a E,
+    front: usize,
+    back: usize,
+}
+
+pub fn chain<E: Report>(source: &E) -> Chain<'_, E> {
+    Chain { source, front: 0, back: source.depth() }
+}
+
+impl<'a, E> Chain<'a, E> {
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn is_empty(&self) -> bool { self.front == self.back }
+
+    pub fn next(&mut self) -> Result<Frame<'a, E>, End> {
+        if self.front == self.back { return Err(End {}); }
+        let index = self.front;
+        self.front += 1;
+        Ok(Frame { source: self.source, index })
+    }
+
+    pub fn next_back(&mut self) -> Result<Frame<'a, E>, End> {
+        if self.front == self.back { return Err(End {}); }
+        self.back -= 1;
+        Ok(Frame { source: self.source, index: self.back })
+    }
+}

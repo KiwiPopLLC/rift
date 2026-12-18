@@ -1,0 +1,102 @@
+//! Early return and lazy context. Labels are byte arrays borrowed by the error.
+#[macro_export]
+macro_rules! anyhow {
+    ($message:expr) => { $crate::anyhow($message) };
+}
+
+#[macro_export]
+macro_rules! bail {
+    ($message:expr) => { return Err($crate::anyhow($message)) };
+}
+
+#[macro_export]
+macro_rules! ensure {
+    ($condition:expr, $message:expr) => {
+        if $condition {} else { $crate::bail!($message) }
+    };
+}
+
+#[macro_export]
+macro_rules! with_context {
+    ($result:expr, $message:expr) => {
+        match $result {
+            Ok(value) => Ok(value),
+            Err(source) => Err($crate::Error::new(source).context($message)),
+        }
+    };
+}
+
+/// Generate common error forms with ordinary declarative macros.
+/// The source is stored by value and is always available to the caller.
+#[macro_export]
+macro_rules! error {
+    ($name:ident, $label:expr) => {
+        #[derive(Drop)]
+        pub struct $name {}
+
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                out.text($label);
+            }
+        }
+
+        impl $crate::RootCause for $name {
+            type Root = $name;
+            fn root_cause(&self) -> &$name { self }
+        }
+    };
+    ($name:ident, $source:ty, $label:expr) => {
+        $crate::source_error!($name, $source);
+
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                out.text($label);
+                out.text(b": ");
+                $crate::Report::describe(&self.0, out);
+            }
+
+            fn depth(&self) -> usize { 1 + $crate::Report::depth(&self.0) }
+
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                if index == 0 { out.text($label); }
+                else { $crate::Report::describe_at(&self.0, index - 1, out); }
+            }
+        }
+    };
+    (transparent $name:ident, $source:ty) => {
+        $crate::source_error!($name, $source);
+
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::Report::describe(&self.0, out);
+            }
+
+            fn depth(&self) -> usize { $crate::Report::depth(&self.0) }
+
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                $crate::Report::describe_at(&self.0, index, out);
+            }
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! source_error {
+    ($name:ident, $source:ty) => {
+        #[derive(Drop)]
+        pub struct $name($source);
+
+        impl $name {
+            pub fn from(source: $source) -> $name { $name(source) }
+            pub fn source(&self) -> &$source { &self.0 }
+            pub fn into_source(self) -> $source { self.0 }
+        }
+
+        impl $crate::RootCause for $name {
+            type Root = <$source as $crate::RootCause>::Root;
+            fn root_cause(&self) -> &Self::Root {
+                $crate::RootCause::root_cause(&self.0)
+            }
+        }
+    };
+}
