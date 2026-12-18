@@ -1,0 +1,29 @@
+// Minimal language items for standalone, in-memory Stage 0 tests.
+#[lang = "prelude"]
+pub mod prelude {
+    pub use crate::{Drop, Result};
+    pub use crate::Result::{Ok, Err};
+}
+
+#[derive(Drop)]
+pub enum Result<T, E> { Ok(T), Err(E) }
+#[lang = "drop"]
+pub trait Drop {
+    fn drop(&mut self);
+}
+#[lang = "pin_ref"]
+pub struct PinRef<P> { pub reference: P }
+#[lang = "copy"]
+pub trait Copy {}
+#[lang = "unpin"]
+pub trait Unpin {}
+
+impl Drop for u8 { fn drop(&mut self) {} }
+impl Drop for u16 { fn drop(&mut self) {} }
+impl Drop for u32 { fn drop(&mut self) {} }
+impl Drop for u64 { fn drop(&mut self) {} }
+impl Drop for usize { fn drop(&mut self) {} }
+impl Drop for isize { fn drop(&mut self) {} }
+impl Drop for bool { fn drop(&mut self) {} }
+impl<'a, T> Drop for &'a T { fn drop(&mut self) {} }
+impl<'a, T> Drop for &'a mut T { fn drop(&mut self) {} }
