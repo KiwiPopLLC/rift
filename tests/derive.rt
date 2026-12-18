@@ -1,0 +1,87 @@
+use rift::{Report, Error, ParseIntError, ResultExt, FromError};
+
+rift::error_enum! {
+    enum Failure {
+        #[error(b"absent")]
+        Missing,
+        #[error(b"HTTP ", code, b" retry=", retry)]
+        Status { code: u32, retry: bool },
+        #[error(b"port")]
+        Port(#[from] ParseIntError),
+        #[error(transparent)]
+        Other(#[source] ParseIntError),
+    }
+}
+
+pub fn run() -> u8 {
+    let mut message = [0u8; 80];
+    let status = Failure::Status { code: 503, retry: true };
+    let n = match rift::render(&status, &mut message) { Ok(n) => n, Err(_) => return 60 };
+    if !crate::matches(&message, n, b"HTTP 503 retry=true") { return 61; }
+    let absent = Failure::Missing;
+    let n = match rift::render(&absent, &mut message) { Ok(n) => n, Err(_) => return 62 };
+    if !crate::matches(&message, n, b"absent") { return 63; }
+    let port = match rift::parse_u32(b"x").convert::<Failure>() { Err(e) => e, _ => return 64 };
+    if port.depth() != 2 { return 65; }
+    let n = match rift::render(&port, &mut message) { Ok(n) => n, Err(_) => return 66 };
+    if !crate::matches(&message, n, b"port: expected a decimal digit at byte 0") { return 67; }
+    match port { Failure::Port(ParseIntError::InvalidDigit { offset: 0, .. }) => {}, _ => return 68 }
+    let nested = Error::new(Failure::Other(ParseIntError::Empty)).context(b"config");
+    if nested.depth() != 2 { return 69; }
+    let n = match rift::render(&nested, &mut message) { Ok(n) => n, Err(_) => return 70 };
+    if !crate::matches(&message, n, b"config: expected an unsigned integer") { return 71; }
+    let converted = Failure::from(ParseIntError::Empty);
+    if converted.depth() != 2 { return 72; }
+    format_cases()
+}
+
+#[derive(Drop, rift::Error)]
+struct BadNumber(ParseIntError);
+
+#[derive(Drop, rift::Error)]
+enum Application {
+    Number(BadNumber),
+    Config(Failure),
+}
+
+fn format_cases() -> u8 {
+    let wrapped = match rift::parse_u32(b"").convert::<BadNumber>() {
+        Err(e) => e, _ => return 73,
+    };
+    match wrapped.source() { ParseIntError::Empty => {}, _ => return 74 }
+    let error = Error::new(Application::Number(wrapped)).context(b"port");
+    let mut message = [0u8; 80];
+    let n = match rift::render_pretty(&error, &mut message) { Ok(n) => n, Err(_) => return 75 };
+    if !crate::matches(&message, n, b"port\n\nCaused by:\n    0: expected an unsigned integer") { return 76; }
+    let nested = Application::Config(Failure::Port(ParseIntError::Empty));
+    if nested.depth() != 2 { return 77; }
+    let mut tiny = [10u8; 4];
+    if let Ok(_) = rift::render_pretty(&nested, &mut tiny) { return 78; }
+    if tiny[0] != 10 { return 79; }
+    let code = -52isize;
+    let big = 18446744073709551615u64;
+    let text = match rift::format!(56; b"failed ", code, b" offset ", big, b" ok=", false) {
+        Ok(t) => t, Err(_) => return 80,
+    };
+    let owned = Error::new(text);
+    let n = match rift::render(&owned, &mut message) { Ok(n) => n, Err(_) => return 81 };
+    if !crate::matches(&message, n, b"failed -52 offset 18446744073709551615 ok=false") { return 82; }
+    if owned.root_cause().len() != n { return 83; }
+    if let Ok(_) = rift::format!(4; b"fail", 1u8) { return 84; }
+    let mut out = rift::Message::<25>::new();
+    out.hex(65535);
+    out.signed(-9223372036854775807isize - 1);
+    let complete = match out.finish() { Ok(t) => t, Err(_) => return 85 };
+    let n = match rift::render(&complete, &mut message) { Ok(n) => n, Err(_) => return 86 };
+    if !crate::matches(&message, n, b"ffff-9223372036854775808") { return 87; }
+    match rift::parse_u32(b"5").convert::<Failure>() { Ok(5) => {}, _ => return 88 }
+    let label = match rift::format!(16; b"worker ", 4u32) { Ok(v) => v, Err(_) => return 89 };
+    let dynamic = Error::new(ParseIntError::Empty).context_owned(label);
+    let n = match rift::render(&dynamic, &mut message) { Ok(n) => n, Err(_) => return 90 };
+    if !crate::matches(&message, n, b"worker 4: expected an unsigned integer") { return 91; }
+    match dynamic.root_cause() { ParseIntError::Empty => {}, _ => return 92 }
+    let (context, source) = dynamic.into_inner().into_parts();
+    if context.len() != 8 { return 93; }
+    match source { ParseIntError::Empty => {}, _ => return 94 }
+    0
+}

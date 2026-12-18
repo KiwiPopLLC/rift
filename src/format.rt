@@ -1,0 +1,134 @@
+//! Write typed values directly without a format-string parser.
+use crate::{Message, Report};
+
+impl<const N: usize> Message<N> {
+    pub fn unsigned(&mut self, n: u64) {
+        if n >= 10 { self.unsigned(n / 10); }
+        self.byte(b'0' + (n % 10) as u8);
+    }
+
+    pub fn signed(&mut self, n: isize) {
+        if n < 0 {
+            self.byte(b'-');
+            self.unsigned((-(n + 1)) as u64 + 1);
+        } else {
+            self.unsigned(n as u64);
+        }
+    }
+
+    pub fn hex(&mut self, n: u64) {
+        if n >= 16 { self.hex(n / 16); }
+        self.byte(b"0123456789abcdef"[(n % 16) as usize]);
+    }
+
+    pub fn boolean(&mut self, value: bool) {
+        if value { self.text(b"true"); } else { self.text(b"false"); }
+    }
+}
+
+impl<'a, E: Report> Report for &'a E {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { E::describe(*self, out); }
+    fn depth(&self) -> usize { E::depth(*self) }
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        E::describe_at(*self, index, out);
+    }
+}
+
+impl<const M: usize> Report for [u8; M] {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self); }
+}
+
+impl Report for bool {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.boolean(*self); }
+}
+
+impl Report for isize {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self); }
+}
+
+macro_rules! unsigned {
+    ($ty:ty) => {
+        impl Report for $ty {
+            fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
+        }
+    };
+}
+unsigned!(u8);
+unsigned!(u16);
+unsigned!(u32);
+unsigned!(u64);
+unsigned!(usize);
+
+use crate::{TooSmall, RootCause};
+
+/// A finished message owns the prefix that fit, with no trailing NUL.
+#[derive(Drop)]
+pub struct Owned<const N: usize> { bytes: [u8; N], len: usize }
+
+impl<const N: usize> Owned<N> {
+    pub fn bytes(&self) -> &[u8; N] { &self.bytes }
+    pub fn len(&self) -> usize { self.len }
+}
+
+impl<const N: usize> Report for Owned<N> {
+    fn describe<const M: usize>(&self, out: &mut Message<M>) {
+        let mut i = 0usize;
+        while i < self.len {
+            out.byte(self.bytes[i]);
+            i += 1;
+        }
+    }
+}
+
+impl<const N: usize> RootCause for Owned<N> {
+    type Root = Owned<N>;
+    fn root_cause(&self) -> &Owned<N> { self }
+}
+
+impl<const N: usize> Message<N> {
+    pub fn new() -> Message<N> { Message { bytes: [0u8; N], len: 0, full: false } }
+
+    pub fn finish(self) -> Result<Owned<N>, TooSmall> {
+        if self.full { return Err(TooSmall {}); }
+        Ok(Owned { bytes: self.bytes, len: self.len })
+    }
+
+    /// Expose only complete messages to the caller.
+    pub(crate) fn copy_to(self, output: &mut [u8; N]) -> Result<usize, TooSmall> {
+        if self.full { return Err(TooSmall {}); }
+        let mut i = 0usize;
+        while i < self.len {
+            output[i] = self.bytes[i];
+            i += 1;
+        }
+        Ok(self.len)
+    }
+}
+
+#[macro_export]
+macro_rules! format {
+    ($size:literal; $($part:expr),+) => {{
+        let mut message = $crate::Message::<$size>::new();
+        $($crate::Report::describe(&$part, &mut message);)+
+        message.finish()
+    }};
+}
+
+/// The outer message followed by one numbered line per source.
+pub fn render_pretty<E: Report, const N: usize>(
+    error: &E, output: &mut [u8; N]
+) -> Result<usize, TooSmall> {
+    let mut out = Message::<N>::new();
+    let depth = error.depth();
+    if depth > 0 { error.describe_at(0, &mut out); }
+    if depth > 1 { out.text(b"\n\nCaused by:"); }
+    let mut i = 1usize;
+    while i < depth {
+        out.text(b"\n    ");
+        out.decimal(i - 1);
+        out.text(b": ");
+        error.describe_at(i, &mut out);
+        i += 1;
+    }
+    out.copy_to(output)
+}

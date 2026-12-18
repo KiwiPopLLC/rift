@@ -1,3 +1,4 @@
+mod derive;
 mod chain;
 use rift::{field, parse_u32, render, ParseIntError};
 
@@ -41,5 +42,7 @@ fn main() -> u8 {
     if !matches(&message, count, b"server: port: expected a decimal digit at byte 0") { return 14; }
     let code = chain::check_chain();
     if code != 0 { return code; }
-    chain::declarations()
+    let declared = chain::declarations();
+    if declared != 0 { return declared; }
+    derive::run()
 }
