@@ -1,0 +1,54 @@
+use rift::{Error, Formatted, FormatError, FormatErrorKind, ParseIntError, parse_u32, render};
+
+fn checked(n: u32) -> Result<u32, Error<Formatted>> {
+    rift::ensure!(n > 0, b"expected positive, got {}", n);
+    if n > 10 { rift::bail!(b"{} exceeds {}", n, 10u8); }
+    Ok(n)
+}
+
+fn tick(n: &mut usize) -> usize { *n += 1; *n }
+
+pub fn run() -> u8 {
+    let msg = match rift::format!(48, b"{{{}}} = {}, active={}", b"value", -12i32, true) {
+        Ok(m) => m, Err(_) => return 81,
+    };
+    if !super::matches(msg.bytes(), msg.len(), b"{value} = -12, active=true") { return 82; }
+    let mut buf = [0u8; 128];
+    let e = match checked(11) { Err(e) => e, _ => return 83 };
+    let n = match render(&e, &mut buf) { Ok(n) => n, _ => return 84 };
+    if !super::matches(&buf, n, b"11 exceeds 10") { return 85; }
+    match checked(1) { Ok(1) => {}, _ => return 86 }
+    let e = match checked(0) { Err(e) => e, _ => return 87 };
+    let n = match render(&e, &mut buf) { Ok(n) => n, _ => return 88 };
+    if !super::matches(&buf, n, b"expected positive, got 0") { return 89; }
+    let mut count = 0usize;
+    match rift::with_context!(parse_u32(b"1"), b"line {}", tick(&mut count)) {
+        Ok(1) => if count != 0 { return 90; }, _ => return 91,
+    }
+    let e = match rift::with_context!(parse_u32(b"x"), b"line {}", tick(&mut count)) {
+        Err(e) => e, _ => return 92,
+    };
+    if count != 1 { return 93; }
+    match e.root_cause() { ParseIntError::InvalidDigit { offset: 0, .. } => {}, _ => return 94 }
+    let n = match render(&e, &mut buf) { Ok(n) => n, _ => return 95 };
+    if !super::matches(&buf, n, b"line 1: expected a decimal digit at byte 0") { return 96; }
+    match rift::format!(2, b"{}", 100u32) {
+        Err(FormatError { offset: 0, kind: FormatErrorKind::Capacity }) => {}, _ => return 97,
+    }
+    match rift::format!(5, b"ab}") {
+        Err(FormatError { offset: 2, kind: FormatErrorKind::UnmatchedClose }) => {}, _ => return 98,
+    }
+    match rift::format!(5, b"{}", 1u8, 2u8) {
+        Err(FormatError { offset: 2, kind: FormatErrorKind::ExtraArgument }) => {}, _ => return 99,
+    }
+    match rift::format!(5, b"{}!", 1u8) { Ok(m) => if m.len() != 2 { return 100; }, _ => return 101 }
+    match rift::format!(5, b"{} {}", 1u8) {
+        Err(FormatError { offset: 3, kind: FormatErrorKind::MissingArgument }) => {}, _ => return 102,
+    }
+    let bad = rift::anyhow!(b"bad {", true);
+    match bad.as_ref() {
+        Formatted::Invalid(FormatError { offset: 4, kind: FormatErrorKind::InvalidPlaceholder }) => {},
+        _ => return 103,
+    }
+    0
+}

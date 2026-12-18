@@ -1,4 +1,4 @@
-//! Write typed values directly without a format-string parser.
+//! Write typed values directly or use templates for positional arguments.
 use crate::{Message, Report};
 
 impl<const N: usize> Message<N> {
@@ -45,6 +45,18 @@ impl Report for bool {
 impl Report for isize {
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self); }
 }
+
+macro_rules! signed {
+    ($ty:ty) => {
+        impl Report for $ty {
+            fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self as isize); }
+        }
+    };
+}
+signed!(i8);
+signed!(i16);
+signed!(i32);
+signed!(i64);
 
 macro_rules! unsigned {
     ($ty:ty) => {
@@ -107,6 +119,11 @@ impl<const N: usize> Message<N> {
 
 #[macro_export]
 macro_rules! format {
+    ($size:literal, $pattern:expr $(, $arg:expr)*) => {{
+        let mut formatter = $crate::template::Template::new($pattern, $crate::Message::<$size>::new());
+        $(formatter.argument(&$arg);)*
+        formatter.finish()
+    }};
     ($size:literal; $($part:expr),+) => {{
         let mut message = $crate::Message::<$size>::new();
         $($crate::Report::describe(&$part, &mut message);)+

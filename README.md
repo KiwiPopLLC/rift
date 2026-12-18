@@ -4,7 +4,7 @@ Rift attaches typed error context to a [Rattle](https://github.com/anthropics/ra
 `Result`. A field label borrows its byte array, and the wrapper owns the
 original cause. Callers can render an explanation and still match the cause.
 
-```rust
+```rattle
 use rift::{field, parse_u32, render, ParseIntError};
 
 fn main() -> u8 {
@@ -77,7 +77,7 @@ For example, `struct BadNumber(ParseIntError);` gains `source()`,
 Use `error_enum!` for custom labels and payloads. Its declarative syntax
 accepts the helper attributes inside the macro body.
 
-```rust
+```rattle
 use rift::{ParseIntError, ResultExt};
 
 rift::error_enum! {
@@ -121,8 +121,34 @@ Like `render`, it writes nothing on overflow. The [compiled cases](tests/derive.
 exercise both forms of declaration, source matching, dynamic context,
 signed and unsigned limits and partial-buffer protection.
 
-Dynamic downcasts, format string expansion and backtrace capture remain
-outside the current API.
+### Positional messages
+
+Use `rift::format!(64, b"port {} is outside {}..{}", port, 1u32, 65535u32)`
+to render sequential placeholders into an owned message. Double a brace to
+escape it. This comma form returns `Result<Owned<64>, FormatError>`. Its
+error records the byte offset of an invalid placeholder, an unmatched
+closing brace, an argument count mismatch or a capacity failure. The
+semicolon form still concatenates literal parts without interpreting braces.
+
+```rattle
+use rift::{Error, Formatted};
+
+fn check(port: u32) -> Result<u32, Error<Formatted>> {
+    rift::ensure!(port > 0, b"invalid port {}", port);
+    if port > 65535 { rift::bail!(b"port {} exceeds {}", port, 65535u32); }
+    Ok(port)
+}
+```
+
+The multi-argument forms of `anyhow!`, `ensure!` and `bail!` own up to
+256 rendered bytes in `Error<Formatted>`. If formatting fails, inspect
+`Formatted::Invalid` for the cause. No partial message is returned.
+`rift::with_context!(result, b"line {}", index)` only evaluates its
+format arguments on failure and preserves the original typed cause.
+The [template tests](tests/template.rt) cover these cases.
+
+Named or indexed placeholders, format specifiers, dynamic downcasts
+and backtrace capture remain outside the current API.
 
 ## Build and test
 

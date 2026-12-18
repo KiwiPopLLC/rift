@@ -1,0 +1,112 @@
+//! Sequential {} arguments rendered directly into caller-selected storage.
+use crate::{Owned, Message, Report, RootCause, TooSmall};
+
+#[derive(Copy, Drop)]
+pub enum FormatErrorKind { InvalidPlaceholder, UnmatchedClose, MissingArgument, ExtraArgument, Capacity }
+
+#[derive(Copy, Drop)]
+pub struct FormatError {
+    pub kind: FormatErrorKind,
+    pub offset: usize,
+}
+
+impl Report for FormatError {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        match self.kind {
+            FormatErrorKind::InvalidPlaceholder => out.text(b"invalid placeholder"),
+            FormatErrorKind::UnmatchedClose => out.text(b"unmatched closing brace"),
+            FormatErrorKind::MissingArgument => out.text(b"missing format argument"),
+            FormatErrorKind::ExtraArgument => out.text(b"extra format argument"),
+            FormatErrorKind::Capacity => out.text(b"message capacity exceeded"),
+        }
+        out.text(b" at byte ");
+        out.decimal(self.offset);
+    }
+}
+
+#[derive(Drop)]
+pub enum Formatted { Message(Owned<256>), Invalid(FormatError) }
+
+impl Formatted {
+    pub fn from_result(result: Result<Owned<256>, FormatError>) -> Formatted {
+        match result { Ok(text) => Formatted::Message(text), Err(e) => Formatted::Invalid(e) }
+    }
+}
+
+impl Report for Formatted {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        match self { Formatted::Message(text) => text.describe(out), Formatted::Invalid(e) => e.describe(out) }
+    }
+}
+
+impl RootCause for Formatted {
+    type Root = Formatted;
+    fn root_cause(&self) -> &Formatted { self }
+}
+
+#[derive(Drop)]
+pub struct Template<'a, const M: usize, const N: usize> {
+    pattern: &'a [u8; M],
+    cursor: usize,
+    output: Message<N>,
+    status: Result<(), FormatError>,
+}
+
+impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
+    pub fn new(pattern: &'a [u8; M], output: Message<N>) -> Self {
+        Template { pattern, cursor: 0, output, status: Ok(()) }
+    }
+
+    // Copy literal text up to the next placeholder. Return its byte offset.
+    fn scan(&mut self) -> Result<usize, FormatError> {
+        while self.cursor < M {
+            let at = self.cursor;
+            let b = self.pattern[at];
+            self.cursor += 1;
+            if b == b'{' || b == b'}' {
+                if self.cursor < M && self.pattern[self.cursor] == b {
+                    self.cursor += 1;
+                } else if b == b'{' && self.cursor < M && self.pattern[self.cursor] == b'}' {
+                    self.cursor += 1;
+                    return Ok(at);
+                } else {
+                    let kind = if b == b'{' { FormatErrorKind::InvalidPlaceholder }
+                        else { FormatErrorKind::UnmatchedClose };
+                    return Err(FormatError { offset: at, kind });
+                }
+            }
+            self.output.byte(b);
+            if self.output.full { return Err(FormatError { offset: at, kind: FormatErrorKind::Capacity }); }
+        }
+        Ok(M)
+    }
+
+    pub fn argument<T: Report>(&mut self, value: &T) {
+        if let Err(_) = self.status { return; }
+        let at = match self.scan() {
+            Ok(i) => i, Err(e) => { self.status = Err(e); return; }
+        };
+        if at == M {
+            self.status = Err(FormatError { offset: M, kind: FormatErrorKind::ExtraArgument });
+            return;
+        }
+        value.describe(&mut self.output);
+        if self.output.full {
+            self.status = Err(FormatError { offset: at, kind: FormatErrorKind::Capacity });
+        }
+    }
+
+    pub fn finish(mut self) -> Result<Owned<N>, FormatError> {
+        if let Err(e) = self.status { return Err(e); }
+        match self.scan() {
+            Err(e) => return Err(e),
+            Ok(offset) => if offset != M {
+                return Err(FormatError { offset, kind: FormatErrorKind::MissingArgument });
+            }
+        }
+        match self.output.finish() {
+            Ok(value) => Ok(value),
+            Err(TooSmall {}) => Err(FormatError { offset: M, kind: FormatErrorKind::Capacity }),
+        }
+    }
+}
