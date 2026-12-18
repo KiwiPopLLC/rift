@@ -1,6 +1,10 @@
 //! Typed error context with bounded rendering. Error values do not own
 //! presentation strings and matching a cause never requires formatting it.
 
+mod macros;
+pub mod chain;
+pub use chain::{Context, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
+
 /// Attaches a borrowed field label to any owned, application-defined cause.
 #[derive(Drop)]
 pub struct Field<'a, E, const N: usize> {
@@ -20,6 +24,12 @@ pub fn field<'a, T, E, const N: usize>(
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
     fn describe<const N: usize>(&self, out: &mut Message<N>);
+
+    /// Leaf types inherit a single frame. Override both methods for wrappers.
+    fn depth(&self) -> usize { 1 }
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        if index == 0 { self.describe(out); }
+    }
 }
 
 impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
@@ -27,6 +37,11 @@ impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
         out.text(self.name);
         out.text(b": ");
         self.cause.describe(out);
+    }
+    fn depth(&self) -> usize { 1 + self.cause.depth() }
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        if index == 0 { out.text(self.name); }
+        else { self.cause.describe_at(index - 1, out); }
     }
 }
 
@@ -81,6 +96,11 @@ pub enum ParseIntError {
     Empty,
     InvalidDigit { offset: usize, byte: u8 },
     Overflow { offset: usize },
+}
+
+impl RootCause for ParseIntError {
+    type Root = ParseIntError;
+    fn root_cause(&self) -> &ParseIntError { self }
 }
 
 impl Report for ParseIntError {

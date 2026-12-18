@@ -39,6 +39,37 @@ does not fit, it returns `TooSmall` and leaves the destination unchanged.
 The [compiled tests](tests/main.rt) check nested context, the exact message,
 matching after rendering, insufficient capacity and the limits of `u32`.
 
+## Typed errors and context
+
+Import `rift::Context` to call `parse_u32(b"x").context(b"port")`. A failed
+result contains an `Error<Field<...>>`. Attach another label directly to the
+error with `error.context(b"server")`. For labels that cost work, use
+`rift::with_context!(result, make_label())`. The expression runs only on
+failure and its borrowed bytes must outlive the error.
+
+- `Error::new(cause)` preserves the concrete source. `as_ref()` borrows
+  it and `into_inner()` returns ownership. A field exposes `source()` and
+  `into_source()`. Implement `RootCause` to expose a typed `root_cause()`
+  through every wrapper.
+- Render the full error or just `error.display()` for the outer frame.
+  `error.chain()` borrows a double-ended sequence of frames. Both
+  `next()` and `next_back()` return `Err(End {})` at exhaustion. Custom
+  multi-frame reports override `depth` and `describe_at` together.
+- `Error::msg(b"offline")` and `rift::anyhow!(b"offline")` create a
+  borrowed message error. In a function returning
+  `Result<T, Error<Text<'static, 4>>>`, `rift::ensure!(port > 0, b"zero")`
+  and `rift::bail!(b"high")` return early with four-byte labels.
+
+Declare a leaf with `rift::error!(Missing, b"setting absent");`, then
+wrap it with `rift::error!(Configuration, Missing, b"configuration");`.
+`Configuration::from(Missing {})` provides a typed source and a context
+frame. `rift::error!(transparent Application, Configuration);` forwards
+the report without adding a frame. See the [executable examples](tests/chain.rt).
+
+Rift keeps types and message lengths at compile time. The current API
+uses declarative macros and explicit matching. It lacks dynamic downcasts,
+format string expansion, procedural derives and backtrace capture.
+
 ## Reproduce the checks
 
 Use Linux, Rustup, Git, Bash, GNU utilities, Python 3 and a C toolchain.
