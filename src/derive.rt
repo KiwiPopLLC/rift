@@ -45,6 +45,12 @@ macro_rules! error_depth {
 
 #[macro_export]
 macro_rules! error_frame {
+    ($out:ident, $i:ident, ($pattern:literal) { $($field:ident),+ }) => {
+        if $i == 0 { $out.fields($pattern, $crate::arguments!($($field = $field),+)); }
+    };
+    ($out:ident, $i:ident, ($($parts:expr),+) { $($field:ident),* }) => {
+        $crate::error_frame!($out, $i, ($($parts),+));
+    };
     ($out:ident, $i:ident, (transparent) $cause:ident) => {
         $crate::Report::describe_at($cause, $i, $out);
     };
@@ -88,7 +94,7 @@ macro_rules! error_enum {
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
                 match self {
                     $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_frame!(out, index, ($($parts)*) $($marker)?);
+                        $crate::error_frame!(out, index, ($($parts)*) $($marker)? $({ $($field),* })?);
                     },)*
                 }
             }

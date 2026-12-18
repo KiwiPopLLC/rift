@@ -1,0 +1,77 @@
+use rift::{Error, FormatError, FormatErrorKind, Formatted, Report};
+
+rift::error_enum! {
+    enum Failure {
+        #[error(b"HTTP {code}, retry={retry}, again {code}")]
+        Status { code: u32, retry: bool, private_id: u64 },
+        #[error(b"at {offset}")]
+        Offset { offset: usize },
+        #[error(b"{absent}")]
+        Missing { available: u8 },
+    }
+}
+
+fn tick(n: &mut usize) -> usize { *n += 1; *n }
+
+fn matches<E: Report, const M: usize>(e: &E, expected: &[u8; M]) -> bool {
+    let mut buf = [0u8; 128];
+    match rift::render(e, &mut buf) {
+        Ok(len) => crate::matches(&buf, len, expected), Err(_) => false,
+    }
+}
+
+fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
+    rift::ensure!(n != 0, b"bad {value} on try {attempt}", value = n, attempt = tick(calls));
+    Ok(n)
+}
+
+pub fn run() -> u8 {
+    let status = Failure::Status { code: 503, retry: true, private_id: 72 };
+    if !matches(&status, b"HTTP 503, retry=true, again 503") { return 122; }
+    if !matches(&Failure::Missing { available: 0 }, b"missing format argument at byte 0") { return 123; }
+    let mut buf = [65u8; 3];
+    if let Ok(_) = rift::render(&Failure::Offset { offset: 4 }, &mut buf) { return 124; }
+    if buf[0] != 65 || buf[2] != 65 { return 125; }
+    let mut calls = 0usize;
+    let named = match rift::format!(32, b"{{{a}}} {b_2} {a}", b_2 = b"file", a = tick(&mut calls)) {
+        Ok(t) => t, Err(_) => return 126,
+    };
+    if calls != 1 || !matches(&named, b"{1} file 1") { return 127; }
+    let indexed = match rift::format!(24, b"{1} {} {0} {}", tick(&mut calls), tick(&mut calls)) {
+        Ok(t) => t, Err(_) => return 128,
+    };
+    if calls != 3 || !matches(&indexed, b"3 2 2 3") { return 129; }
+    match rift::format!(32, b"a {key}", Key = 1u8) {
+        Err(FormatError { kind: FormatErrorKind::MissingArgument, offset: 2 }) => {}, _ => return 130,
+    }
+    match rift::format!(32, b"{2}", 0u8) {
+        Err(FormatError { kind: FormatErrorKind::MissingArgument, offset: 0 }) => {}, _ => return 131,
+    }
+    match rift::format!(32, b"a {2x}", 0u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 2 }) => {}, _ => return 132,
+    }
+    match rift::format!(32, b"{18446744073709551616}", 0u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 0 }) => {}, _ => return 133,
+    }
+    match rift::format!(32, b"{x}", x = 0u8, y = 2u8) {
+        Err(FormatError { kind: FormatErrorKind::ExtraArgument, offset: 3 }) => {}, _ => return 134,
+    }
+    match rift::format!(2, b"x{n}", n = 10u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 135,
+    }
+    match guarded(2, &mut calls) { Ok(2) => {}, _ => return 136 }
+    if calls != 3 { return 137; }
+    let e = match guarded(0, &mut calls) { Err(e) => e, _ => return 138 };
+    if calls != 4 || !matches(&e, b"bad 0 on try 4") { return 139; }
+    let failed = rift::with_context!(rift::parse_u32(b""), b"config {file}", file = b"api");
+    match failed {
+        Err(e) => if !matches(&e, b"config api: expected an unsigned integer") { return 140; },
+        _ => return 141,
+    }
+    let mut incremental = rift::template::Template::new(b"{{{}}}", rift::Message::<8>::new());
+    incremental.argument(&true);
+    match incremental.finish() {
+        Ok(t) => if !matches(&t, b"{true}") { return 142; }, _ => return 143,
+    }
+    0
+}

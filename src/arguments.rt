@@ -1,0 +1,119 @@
+//! A typed list borrows each expression once. Indices and repeated names
+//! select a value from this list without erasing its type or allocating.
+use crate::{Report, Message, FormatError, FormatErrorKind};
+
+pub struct Key { start: usize, end: usize, index: usize }
+
+fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
+
+fn ident(byte: u8) -> bool {
+    byte == b'_' || (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z')
+}
+
+#[total]
+fn fits(index: usize, next: usize) -> bool
+    requires { next ≤ 9 }
+    ensures { result ≡ true ↔ index * 10 + next ≤ 18446744073709551615 }
+{
+    index <= (18446744073709551615 - next) / 10
+}
+
+impl Key {
+    // The scanner stopped immediately after the opening brace.
+    pub(crate) fn read<const M: usize>(
+        bytes: &[u8; M], cursor: &mut usize, implicit: &mut usize
+    ) -> Result<Key, FormatError> {
+        let start = *cursor;
+        let invalid = FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: start - 1 };
+        if start >= M { return Err(invalid); }
+        let mut end = start;
+        let mut index = 0usize;
+        if bytes[start] == b'}' {
+            index = *implicit;
+            *implicit += 1;
+        } else if digit(bytes[start]) {
+            while *cursor < M && digit(bytes[*cursor]) {
+                let next = (bytes[*cursor] - b'0') as usize;
+                if !fits(index, next) { return Err(invalid); }
+                index = 10 * index + next;
+                *cursor += 1;
+            }
+        } else if ident(bytes[start]) {
+            while *cursor < M && (ident(bytes[*cursor]) || digit(bytes[*cursor])) {
+                *cursor += 1;
+            }
+            end = *cursor;
+        } else { return Err(invalid); }
+        if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
+        *cursor += 1;
+        Ok(Key { start, end, index })
+    }
+
+    fn matches<const M: usize>(&self, bytes: &[u8; M], index: usize, name: &'static str) -> bool {
+        if self.start == self.end { return self.index == index; }
+        if self.end - self.start != name.len() { return false; }
+        let mut i = 0usize;
+        while i < name.len() {
+            if name.as_bytes()[i] != bytes[self.start + i] { return false; }
+            i += 1;
+        }
+        true
+    }
+}
+
+pub trait Arguments {
+    fn write<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> bool;
+    fn all_used(&self) -> bool;
+}
+
+#[derive(Drop)]
+pub struct End {}
+
+impl Arguments for End {
+    fn write<const M: usize, const N: usize>(
+        &mut self, _key: &Key, _pattern: &[u8; M], _index: usize, _out: &mut Message<N>
+    ) -> bool { false }
+    fn all_used(&self) -> bool { true }
+}
+
+#[derive(Drop)]
+pub struct Argument<'a, T, A> {
+    name: &'static str,
+    value: &'a T,
+    rest: A,
+    used: bool,
+}
+
+pub fn argument<'a, T: Report, A: Arguments>(
+    name: &'static str, value: &'a T, rest: A
+) -> Argument<'a, T, A> {
+    Argument { name, value, rest, used: false }
+}
+
+impl<'a, T: Report, A: Arguments> Arguments for Argument<'a, T, A> {
+    fn write<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> bool {
+        if key.matches(pattern, index, self.name) {
+            self.used = true;
+            self.value.describe(out);
+            return true;
+        }
+        self.rest.write(key, pattern, index + 1, out)
+    }
+
+    fn all_used(&self) -> bool { self.used && self.rest.all_used() }
+}
+
+#[macro_export]
+macro_rules! arguments {
+    () => { $crate::arguments::End {} };
+    ($name:ident = $value:expr $(, $other:ident = $rest:expr)*) => {
+        $crate::arguments::argument(core::stringify!($name), &$value, $crate::arguments!($($other = $rest),*))
+    };
+    ($value:expr $(, $rest:expr)*) => {
+        $crate::arguments::argument("", &$value, $crate::arguments!($($rest),*))
+    };
+}
