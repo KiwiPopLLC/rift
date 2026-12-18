@@ -124,22 +124,20 @@ signed and unsigned limits and partial-buffer protection.
 Dynamic downcasts, format string expansion and backtrace capture remain
 outside the current API.
 
-## Reproduce the checks
+## Build and test
 
-Use Linux, Rustup, Git, Bash, GNU utilities, Python 3 and a C toolchain.
-On ARM Linux install x86-64 QEMU user mode.
-Use paths without whitespace. From this checkout, set up the sibling
-Rattle tree once, then run the checks.
+All executable source, including the tests, is Rattle. The [crates](crates)
+file lists crate roots and their dependencies in the format read by the
+[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
 
-```bash
-git clone https://github.com/anthropics/rattle.git ../rattle
-git -C ../rattle checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e56
-rustup toolchain install nightly-2026-08-15 --profile minimal
-(cd ../rattle/antt && cargo +nightly-2026-08-15 build --locked --release -p antt \
-  --config profile.release.lto=false --config profile.release.codegen-units=16)
-bash tools/test.sh ../rattle
-```
+Build AnTT for that revision. Set `ANTT` to its absolute executable path
+and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
+spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
+`UNCOMPILED` at an empty file so unsupported items fail the build.
 
-The tests execute x86-64 Linux programs produced by Rattle Stage 0 with a
-minimal bootstrap core. Stage 0 uses `--unproved` and does not verify source
-contracts or borrows. Restrict this experiment to trusted local inputs.
+From the repository root, invoke the compiler as
+`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
+`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
+Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
+status means the tests passed. Stage 0 does not verify source contracts
+or borrowing. Use trusted local fixtures only.
