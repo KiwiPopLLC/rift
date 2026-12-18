@@ -1,16 +1,23 @@
 //! Early return and lazy context. Labels are byte arrays borrowed by the error.
 #[macro_export]
 macro_rules! anyhow {
+    ($pattern:expr, $($arg:expr),+) => {
+        $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg),+)))
+    };
     ($message:expr) => { $crate::anyhow($message) };
 }
 
 #[macro_export]
 macro_rules! bail {
+    ($pattern:expr, $($arg:expr),+) => { return Err($crate::anyhow!($pattern, $($arg),+)) };
     ($message:expr) => { return Err($crate::anyhow($message)) };
 }
 
 #[macro_export]
 macro_rules! ensure {
+    ($condition:expr, $pattern:expr, $($arg:expr),+) => {
+        if $condition {} else { $crate::bail!($pattern, $($arg),+) }
+    };
     ($condition:expr, $message:expr) => {
         if $condition {} else { $crate::bail!($message) }
     };
@@ -18,6 +25,14 @@ macro_rules! ensure {
 
 #[macro_export]
 macro_rules! with_context {
+    ($result:expr, $pattern:expr, $($arg:expr),+) => {
+        match $result {
+            Ok(value) => Ok(value),
+            Err(source) => Err($crate::Error::new(source).context_owned(
+                $crate::Formatted::from_result($crate::format!(256, $pattern, $($arg),+))
+            )),
+        }
+    };
     ($result:expr, $message:expr) => {
         match $result {
             Ok(value) => Ok(value),
