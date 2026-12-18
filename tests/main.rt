@@ -1,0 +1,42 @@
+use rift::{field, parse_u32, render, ParseIntError};
+
+fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expected: &[u8; M]) -> bool {
+    if len != M || M > N { return false; }
+    let mut i = 0usize;
+    while i < M {
+        if actual[i] != expected[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn main() -> u8 {
+    let err = match field(b"port", parse_u32(b"80x0")) {
+        Err(e) => e,
+        Ok(_) => return 1,
+    };
+    let mut message = [0u8; 80];
+    let len = match render(&err, &mut message) { Ok(n) => n, Err(_) => return 2 };
+    if !matches(&message, len, b"port: expected a decimal digit at byte 2") { return 3; }
+    let mut short = [42u8; 3];
+    if let Ok(_) = render(&err, &mut short) { return 4; }
+    if short[0] != 42 || short[1] != 42 || short[2] != 42 { return 5; }
+
+    // Match the original request error even after formatting it twice.
+    match err.cause {
+        ParseIntError::InvalidDigit { offset: 2, byte: b'x' } => {},
+        _ => return 6,
+    }
+    match field(b"port", parse_u32(b"8080")) { Ok(8080) => {}, _ => return 7 }
+    match parse_u32(b"4294967295") { Ok(4294967295) => {}, _ => return 8 }
+    match parse_u32(b"4294967296") {
+        Err(ParseIntError::Overflow { offset: 9 }) => {}, _ => return 9,
+    }
+    match parse_u32(b"") { Err(ParseIntError::Empty) => {}, _ => return 10 }
+    match parse_u32(b"000") { Ok(0) => {}, _ => return 11 }
+    let nested = field(b"server", field(b"port", parse_u32(b"-1")));
+    let outer = match nested { Err(e) => e, Ok(_) => return 12 };
+    let count = match render(&outer, &mut message) { Ok(n) => n, Err(_) => return 13 };
+    if !matches(&message, count, b"server: port: expected a decimal digit at byte 0") { return 14; }
+    0
+}

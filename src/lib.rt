@@ -1,0 +1,125 @@
+//! Typed error context with bounded rendering. Error values do not own
+//! presentation strings and matching a cause never requires formatting it.
+
+/// Attaches a borrowed field label to any owned, application-defined cause.
+#[derive(Drop)]
+pub struct Field<'a, E, const N: usize> {
+    pub name: &'a [u8; N],
+    pub cause: E,
+}
+
+pub fn field<'a, T, E, const N: usize>(
+    name: &'a [u8; N], result: Result<T, E>
+) -> Result<T, Field<'a, E, N>> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(cause) => Err(Field { name, cause }),
+    }
+}
+
+/// A type can implement Report directly, or delegate to its typed cause.
+pub trait Report {
+    fn describe<const N: usize>(&self, out: &mut Message<N>);
+}
+
+impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        out.text(self.name);
+        out.text(b": ");
+        self.cause.describe(out);
+    }
+}
+
+#[derive(Drop)]
+pub struct TooSmall {}
+
+/// A private scratch buffer keeps the caller's destination unchanged on error.
+#[derive(Drop)]
+pub struct Message<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+    full: bool,
+}
+
+impl<const N: usize> Message<N> {
+    fn byte(&mut self, byte: u8) {
+        if self.len >= N { self.full = true; return; }
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+
+    pub fn text<const M: usize>(&mut self, bytes: &[u8; M]) {
+        let mut index = 0usize;
+        while index < M {
+            self.byte(bytes[index]);
+            index += 1;
+        }
+    }
+
+    pub fn decimal(&mut self, n: usize) {
+        if n >= 10 { self.decimal(n / 10); }
+        self.byte(b'0' + (n % 10) as u8);
+    }
+}
+
+/// On success only the first returned-count bytes are written, with no NUL.
+pub fn render<E: Report, const N: usize>(error: &E, output: &mut [u8; N]) -> Result<usize, TooSmall> {
+    let mut message = Message { bytes: [0u8; N], len: 0, full: false };
+    error.describe(&mut message);
+    if message.full { return Err(TooSmall {}); }
+    let mut i = 0usize;
+    while i < message.len {
+        output[i] = message.bytes[i];
+        i += 1;
+    }
+    Ok(message.len)
+}
+
+/// A concrete cause for configuration parsing. Offsets count bytes from zero.
+#[derive(Drop)]
+pub enum ParseIntError {
+    Empty,
+    InvalidDigit { offset: usize, byte: u8 },
+    Overflow { offset: usize },
+}
+
+impl Report for ParseIntError {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        match self {
+            ParseIntError::Empty => out.text(b"expected an unsigned integer"),
+            ParseIntError::InvalidDigit { offset, .. } => {
+                out.text(b"expected a decimal digit at byte ");
+                out.decimal(*offset);
+            }
+            ParseIntError::Overflow { offset } => {
+                out.text(b"integer exceeds 4294967295 at byte ");
+                out.decimal(*offset);
+            }
+        }
+    }
+}
+
+#[total]
+fn can_append(value: u32, digit: u32) -> bool
+    requires { digit ≤ 9 }
+    ensures { result ≡ true ↔ value * 10 + digit ≤ 4294967295 }
+{
+    value <= (4294967295 - digit) / 10
+}
+
+pub fn parse_u32<const N: usize>(input: &[u8; N]) -> Result<u32, ParseIntError> {
+    if N == 0 { return Err(ParseIntError::Empty); }
+    let mut value = 0u32;
+    let mut offset = 0usize;
+    while offset < N {
+        let byte = input[offset];
+        if byte < b'0' || byte > b'9' {
+            return Err(ParseIntError::InvalidDigit { offset, byte });
+        }
+        let digit = (byte - b'0') as u32;
+        if !can_append(value, digit) { return Err(ParseIntError::Overflow { offset }); }
+        value = value * 10 + digit;
+        offset += 1;
+    }
+    Ok(value)
+}
