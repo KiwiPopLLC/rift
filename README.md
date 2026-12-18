@@ -147,8 +147,48 @@ The multi-argument forms of `anyhow!`, `ensure!` and `bail!` own up to
 format arguments on failure and preserves the original typed cause.
 The [template tests](tests/template.rt) cover these cases.
 
-Named or indexed placeholders, format specifiers, dynamic downcasts
-and backtrace capture remain outside the current API.
+Named or indexed placeholders, format specifiers and backtrace capture
+remain outside the current API.
+
+## Recovering a typed source
+
+```rattle
+use rift::{Error, ParseIntError, FromError};
+
+rift::error_enum! {
+    enum Config {
+        #[error(b"port")]
+        Port(#[from] ParseIntError),
+        #[error(b"no configuration")]
+        Absent,
+    }
+}
+
+fn main() -> u8 {
+    let error = Error::new(Config::from(ParseIntError::Empty)).context(b"start");
+    if !error.is::<ParseIntError>() { return 1; }
+    match error.downcast::<ParseIntError>() {
+        Ok(ParseIntError::Empty) => 0, _ => 2,
+    }
+}
+```
+
+Use `downcast_ref::<T>()` or `downcast_mut::<T>()` to borrow the source.
+Both return `Err(Mismatch {})` for a different variant. An owned
+`downcast::<T>()` returns the source on success and the whole original
+error on failure. Borrowed labels, owned context and nested `Error`
+wrappers forward these operations. Successful extraction drops the labels.
+
+The compiler checks the set of possible targets through `Downcast<T>`.
+`error_enum!` registers each `#[from]` variant. A single-source tuple
+wrapper from `error!` or `#[derive(rift::Error)]` exposes its immediate
+source. For a custom leaf use `rift::downcast!(MyError);`. For a
+single-field variant use `rift::downcast!(App::Config, Config);`.
+Register at most one variant per target type. Extract nested application
+wrappers one at a time. Arbitrary unregistered types cannot be queried.
+
+The [recovery tests](tests/recovery.rt) check mutation, mismatches,
+typed conversion and preservation of the rendered context on failure.
 
 ## Build and test
 

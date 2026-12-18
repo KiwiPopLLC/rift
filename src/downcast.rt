@@ -1,0 +1,107 @@
+//! Type-directed recovery through a known set of sources. An unsuccessful
+//! owned extraction reconstructs the original error, including every label.
+use crate::{Error, Field, ContextError};
+
+#[derive(Copy, Drop)]
+pub struct Mismatch {}
+
+pub trait Downcast<T> {
+    fn get_ref(&self) -> Result<&T, Mismatch>;
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch>;
+    fn take(self) -> Result<T, Self>;
+}
+
+impl<E> Error<E> {
+    pub fn is<T>(&self) -> bool where E: Downcast<T> {
+        match self.downcast_ref::<T>() { Ok(_) => true, Err(_) => false }
+    }
+
+    pub fn downcast_ref<T>(&self) -> Result<&T, Mismatch> where E: Downcast<T> {
+        <E as Downcast<T>>::get_ref(self.as_ref())
+    }
+
+    pub fn downcast_mut<T>(&mut self) -> Result<&mut T, Mismatch> where E: Downcast<T> {
+        <E as Downcast<T>>::get_mut(self.as_mut())
+    }
+
+    pub fn downcast<T>(self) -> Result<T, Error<E>> where E: Downcast<T> {
+        match <E as Downcast<T>>::take(self.into_inner()) {
+            Ok(value) => Ok(value),
+            Err(original) => Err(Error::new(original)),
+        }
+    }
+}
+
+impl<T, E: Downcast<T>> Downcast<T> for Error<E> {
+    fn get_ref(&self) -> Result<&T, Mismatch> { self.downcast_ref::<T>() }
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch> { self.downcast_mut::<T>() }
+    fn take(self) -> Result<T, Self> { self.downcast::<T>() }
+}
+
+impl<'a, T, E: Downcast<T>, const M: usize> Downcast<T> for Field<'a, E, M> {
+    fn get_ref(&self) -> Result<&T, Mismatch> { self.cause.get_ref() }
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch> { self.cause.get_mut() }
+    fn take(self) -> Result<T, Self> {
+        match self.cause.take() {
+            Ok(value) => Ok(value),
+            Err(cause) => Err(Field { name: self.name, cause }),
+        }
+    }
+}
+
+impl<T, C: Drop, E: Downcast<T>> Downcast<T> for ContextError<C, E> {
+    fn get_ref(&self) -> Result<&T, Mismatch> { self.cause.get_ref() }
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch> { self.cause.get_mut() }
+    fn take(self) -> Result<T, Self> {
+        match self.cause.take() {
+            Ok(value) => Ok(value),
+            Err(cause) => Err(ContextError { context: self.context, cause }),
+        }
+    }
+}
+
+/// Register a leaf or a named single-payload variant as a recovery target.
+/// Pattern matching is the only run-time test. No pointer casts are needed.
+#[macro_export]
+macro_rules! downcast {
+    ($leaf:ty) => {
+        impl $crate::Downcast<$leaf> for $leaf {
+            fn get_ref(&self) -> Result<&$leaf, $crate::Mismatch> { Ok(self) }
+            fn get_mut(&mut self) -> Result<&mut $leaf, $crate::Mismatch> { Ok(self) }
+            fn take(self) -> Result<$leaf, Self> { Ok(self) }
+        }
+    };
+    ($name:ident :: $variant:ident, $source:ty) => {
+        impl $crate::Downcast<$source> for $name {
+            fn get_ref(&self) -> Result<&$source, $crate::Mismatch> {
+                match self {
+                    $name::$variant(value) => Ok(value),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn get_mut(&mut self) -> Result<&mut $source, $crate::Mismatch> {
+                match self {
+                    $name::$variant(value) => Ok(value),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn take(self) -> Result<$source, Self> {
+                match self {
+                    $name::$variant(value) => Ok(value),
+                    other => Err(other),
+                }
+            }
+        }
+    };
+    (struct $name:ident, $source:ty) => {
+        impl $crate::Downcast<$source> for $name {
+            fn get_ref(&self) -> Result<&$source, $crate::Mismatch> { Ok(&self.0) }
+            fn get_mut(&mut self) -> Result<&mut $source, $crate::Mismatch> { Ok(&mut self.0) }
+            fn take(self) -> Result<$source, Self> { Ok(self.0) }
+        }
+    };
+}
+
+crate::downcast!(crate::ParseIntError);
+crate::downcast!(crate::Formatted);
+crate::downcast!(crate::FormatError);

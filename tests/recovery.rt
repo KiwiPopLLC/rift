@@ -1,0 +1,66 @@
+use rift::{Context, Error, ParseIntError, Report, FromError};
+
+rift::error!(Offline, b"offline");
+
+rift::error_enum! {
+    enum Failure {
+        #[error(b"invalid port")]
+        Port(#[from] ParseIntError),
+        #[error(transparent)]
+        Network(#[from] Offline),
+        #[error(b"absent")]
+        Absent,
+    }
+}
+
+#[derive(Drop, rift::Error)]
+struct Wrapped(Failure);
+
+#[derive(Drop, rift::Error)]
+enum Mode {
+    Web(Wrapped),
+    File(Offline),
+}
+
+rift::downcast!(Mode::Web, Wrapped);
+
+pub fn run() -> u8 {
+    let label = match rift::format!(16; b"worker ", 4u8) { Ok(v) => v, _ => return 105 };
+    let value = Failure::from(ParseIntError::InvalidDigit { offset: 7, byte: b'!' });
+    let mut error = Error::new(value).context(b"api").context_owned(label).context(b"start");
+    if !error.is::<Failure>() || !error.is::<ParseIntError>() || error.is::<Offline>() { return 106; }
+    if let Ok(_) = error.downcast_mut::<Offline>() { return 107; }
+    let mut recovered = match error.downcast::<Offline>() { Err(e) => e, _ => return 108 };
+    if recovered.depth() != 5 { return 109; }
+    let mut text = [0u8; 100];
+    let n = match rift::render(&recovered, &mut text) { Ok(n) => n, _ => return 110 };
+    if !crate::matches(&text, n, b"start: worker 4: api: invalid port: expected a decimal digit at byte 7") {
+        return 111;
+    }
+    match recovered.downcast_ref::<ParseIntError>() {
+        Ok(ParseIntError::InvalidDigit { offset: 7, byte: b'!' }) => {}, _ => return 112,
+    }
+    match recovered.downcast_mut::<ParseIntError>() {
+        Ok(cause) => *cause = ParseIntError::Overflow { offset: 15 },
+        _ => return 113,
+    }
+    match recovered.downcast::<ParseIntError>() {
+        Ok(ParseIntError::Overflow { offset: 15 }) => {}, _ => return 114,
+    }
+    let absent = Error::new(Failure::Absent);
+    if absent.is::<ParseIntError>() || absent.is::<Offline>() { return 115; }
+    let mode = Mode::Web(Wrapped::from(Failure::from(Offline {})));
+    let original = Error::new(mode);
+    let wrapped = match original.downcast::<Wrapped>() { Ok(e) => e, _ => return 116 };
+    let failure = match Error::new(wrapped).downcast::<Failure>() { Ok(e) => e, _ => return 117 };
+    if !Error::new(failure).is::<Offline>() { return 118; }
+    if Error::new(Mode::File(Offline {})).is::<Wrapped>() { return 119; }
+    let bad = rift::parse_u32(b"x").context(b"id").context(b"page");
+    match bad {
+        Err(e) => match e.downcast::<ParseIntError>() {
+            Ok(ParseIntError::InvalidDigit { offset: 0, .. }) => {}, _ => return 120,
+        },
+        Ok(_) => return 121,
+    }
+    0
+}
