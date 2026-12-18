@@ -134,3 +134,38 @@ impl<'a, E> Chain<'a, E> {
         Ok(Frame { source: self.source, index: self.back })
     }
 }
+
+/// A dynamic label or metadata can own its bytes and retain its own type.
+#[derive(Drop)]
+pub struct ContextError<C, E> { pub context: C, pub cause: E }
+
+impl<C, E> ContextError<C, E> {
+    pub fn source(&self) -> &E { &self.cause }
+    pub fn into_parts(self) -> (C, E) { (self.context, self.cause) }
+}
+
+impl<C, E: RootCause> RootCause for ContextError<C, E> {
+    type Root = E::Root;
+    fn root_cause(&self) -> &E::Root { self.cause.root_cause() }
+}
+
+impl<C: Report, E: Report> Report for ContextError<C, E> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        self.context.describe(out);
+        out.text(b": ");
+        self.cause.describe(out);
+    }
+
+    fn depth(&self) -> usize { 1 + self.cause.depth() }
+
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        if index == 0 { self.context.describe(out); }
+        else { self.cause.describe_at(index - 1, out); }
+    }
+}
+
+impl<E> Error<E> {
+    pub fn context_owned<C: Report>(self, context: C) -> Error<ContextError<C, E>> {
+        Error::new(ContextError { context, cause: self.inner })
+    }
+}

@@ -66,9 +66,63 @@ wrap it with `rift::error!(Configuration, Missing, b"configuration");`.
 frame. `rift::error!(transparent Application, Configuration);` forwards
 the report without adding a frame. See the [executable examples](tests/chain.rt).
 
-Rift keeps types and message lengths at compile time. The current API
-uses declarative macros and explicit matching. It lacks dynamic downcasts,
-format string expansion, procedural derives and backtrace capture.
+## Application errors
+
+`#[derive(Drop, rift::Error)]` makes a transparent single-field tuple
+struct or an enum of one-field tuple variants report its inner error.
+For example, `struct BadNumber(ParseIntError);` gains `source()`,
+`into_source()` and a `FromError<ParseIntError>` implementation. Import
+`rift::ResultExt` to convert a result with `.convert::<BadNumber>()`.
+
+Use `error_enum!` for custom labels and payloads. Its declarative syntax
+accepts the helper attributes inside the macro body.
+
+```rust
+use rift::{ParseIntError, ResultExt};
+
+rift::error_enum! {
+    enum Failure {
+        #[error(b"absent")]
+        Missing,
+        #[error(b"HTTP ", code, b" retry=", retry)]
+        Status { code: u32, retry: bool },
+        #[error(b"port")]
+        Port(#[from] ParseIntError),
+        #[error(transparent)]
+        Other(#[source] ParseIntError),
+    }
+}
+
+fn main() -> u8 {
+    match rift::parse_u32(b"x").convert::<Failure>() {
+        Err(Failure::Port(ParseIntError::InvalidDigit { offset: 0, .. })) => 0,
+        _ => 1,
+    }
+}
+```
+
+A `#[from]` payload creates a conversion. Use it once per source type.
+A `#[source]` payload retains the cause without a conversion. A transparent
+variant forwards the entire report. Match the enum to inspect each source.
+Heterogeneous enums do not automatically implement a common `RootCause`.
+
+## Formatting
+
+`rift::format!(32; b"worker ", id)` builds a `Result<Owned<32>, TooSmall>`.
+Pass the finished value to `Error::new` or `error.context_owned(label)`.
+The latter preserves the typed label and cause in `ContextError`, with
+`into_parts()` to recover both. Message parts may be byte arrays, booleans,
+unsigned integers, `isize` values or custom reports. The formatter appends
+parts in order. For manual formatting, `Message::new()` supports `unsigned`,
+`signed`, `hex`, `boolean`, `text` and `finish()`.
+
+`render_pretty` prints the outer frame and a numbered line per cause.
+Like `render`, it writes nothing on overflow. The [compiled cases](tests/derive.rt)
+exercise both forms of declaration, source matching, dynamic context,
+signed and unsigned limits and partial-buffer protection.
+
+Dynamic downcasts, format string expansion and backtrace capture remain
+outside the current API.
 
 ## Reproduce the checks
 

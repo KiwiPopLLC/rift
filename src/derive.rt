@@ -1,0 +1,144 @@
+//! Declarative macros for application enums with typed sources.
+use crate::{Message, Report};
+
+pub trait FromError<E> {
+    fn from(source: E) -> Self;
+}
+
+pub trait ResultExt<T, E> {
+    fn convert<F: FromError<E>>(self) -> Result<T, F>;
+}
+
+impl<T, E> ResultExt<T, E> for Result<T, E> {
+    fn convert<F: FromError<E>>(self) -> Result<T, F> {
+        match self { Ok(value) => Ok(value), Err(error) => Err(F::from(error)) }
+    }
+}
+
+pub fn describe_frames<E: Report, const N: usize>(error: &E, out: &mut Message<N>) {
+    let mut i = 0usize;
+    let depth = error.depth();
+    while i < depth {
+        if i > 0 { out.text(b": "); }
+        error.describe_at(i, out);
+        i += 1;
+    }
+}
+
+#[macro_export]
+macro_rules! convert_source {
+    ($name:ident, $variant:ident, from, $source:ty) => {
+        impl $crate::FromError<$source> for $name {
+            fn from(value: $source) -> $name { $name::$variant(value) }
+        }
+    };
+    ($name:ident, $variant:ident, source, $source:ty) => {};
+}
+
+#[macro_export]
+macro_rules! error_depth {
+    ((transparent) $cause:ident) => { $crate::Report::depth($cause) };
+    (($($parts:tt)*) $cause:ident) => { 1 + $crate::Report::depth($cause) };
+    (($($parts:tt)*)) => { 1usize };
+}
+
+#[macro_export]
+macro_rules! error_frame {
+    ($out:ident, $i:ident, (transparent) $cause:ident) => {
+        $crate::Report::describe_at($cause, $i, $out);
+    };
+    ($out:ident, $i:ident, ($($parts:expr),+) $($cause:ident)?) => {
+        if $i == 0 {
+            $($crate::Report::describe(&$parts, $out);)+
+        } $(else {
+            $crate::Report::describe_at($cause, $i - 1, $out);
+        })?
+    };
+}
+
+#[macro_export]
+macro_rules! error_enum {
+    ($visibility:vis enum $name:ident {
+        $(
+            #[error($($parts:tt)*)]
+            $variant:ident $((#[$marker:ident] $source:ty))?
+                $({ $($field:ident: $ty:ty),* $(,)? })?
+        ),+ $(,)?
+    }) => {
+        #[derive(Drop)]
+        $visibility enum $name {
+            $($variant $(($source))? $({ $($field: $ty),* })?,)*
+        }
+
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+
+            fn depth(&self) -> usize {
+                match self {
+                    $($name::$variant $(($marker))? $({ $($field),* })? => {
+                        $crate::error_depth!(($($parts)*) $($marker)?)
+                    },)*
+                }
+            }
+
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                match self {
+                    $($name::$variant $(($marker))? $({ $($field),* })? => {
+                        $crate::error_frame!(out, index, ($($parts)*) $($marker)?);
+                    },)*
+                }
+            }
+        }
+        $($($crate::convert_source!($name, $variant, $marker, $source);)?)*
+    };
+}
+
+/// A transparent single-source wrapper needs no label or helper attributes.
+#[macro_export]
+macro_rules! Error {
+    derive() ($visibility:vis struct $name:ident($inner_visibility:vis $source:ty);) => {
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::Report::describe(&self.0, out);
+            }
+
+            fn depth(&self) -> usize { $crate::Report::depth(&self.0) }
+
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                $crate::Report::describe_at(&self.0, index, out);
+            }
+        }
+
+        impl $crate::FromError<$source> for $name {
+            fn from(value: $source) -> $name { $name(value) }
+        }
+
+        impl $name {
+            pub fn source(&self) -> &$source { &self.0 }
+            pub fn into_source(self) -> $source { self.0 }
+        }
+    };
+    derive() ($visibility:vis enum $name:ident {
+        $($variant:ident($source:ty)),+ $(,)?
+    }) => {
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                match self {
+                    $($name::$variant(source) => $crate::Report::describe(source, out),)*
+                }
+            }
+            fn depth(&self) -> usize {
+                match self {
+                    $($name::$variant(source) => $crate::Report::depth(source),)*
+                }
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                match self {
+                    $($name::$variant(source) => $crate::Report::describe_at(source, index, out),)*
+                }
+            }
+        }
+    };
+}

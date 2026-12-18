@@ -1,9 +1,9 @@
-//! Typed error context with bounded rendering. Error values do not own
-//! presentation strings and matching a cause never requires formatting it.
+//! Typed error context with bounded rendering. A caller can inspect
+//! causes before or after formatting them.
 
 mod macros;
 pub mod chain;
-pub use chain::{Context, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
+pub use chain::{Context, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
 
 /// Attaches a borrowed field label to any owned, application-defined cause.
 #[derive(Drop)]
@@ -79,15 +79,9 @@ impl<const N: usize> Message<N> {
 
 /// On success only the first returned-count bytes are written, with no NUL.
 pub fn render<E: Report, const N: usize>(error: &E, output: &mut [u8; N]) -> Result<usize, TooSmall> {
-    let mut message = Message { bytes: [0u8; N], len: 0, full: false };
+    let mut message = Message::<N>::new();
     error.describe(&mut message);
-    if message.full { return Err(TooSmall {}); }
-    let mut i = 0usize;
-    while i < message.len {
-        output[i] = message.bytes[i];
-        i += 1;
-    }
-    Ok(message.len)
+    message.copy_to(output)
 }
 
 /// A concrete cause for configuration parsing. Offsets count bytes from zero.
@@ -143,3 +137,8 @@ pub fn parse_u32<const N: usize>(input: &[u8; N]) -> Result<u32, ParseIntError> 
     }
     Ok(value)
 }
+
+pub mod derive;
+pub use derive::{FromError, ResultExt};
+pub mod format;
+pub use format::{Owned, render_pretty};
