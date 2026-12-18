@@ -1,3 +1,4 @@
+mod recovery;
 mod template;
 mod derive;
 mod chain;
@@ -14,6 +15,8 @@ fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expecte
 }
 
 fn main() -> u8 {
+    let code = recovery::run();
+    if code != 0 { return code; }
     let code = template::run();
     if code != 0 { return code; }
     let err = match field(b"port", parse_u32(b"80x0")) {

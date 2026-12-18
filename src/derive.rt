@@ -28,6 +28,7 @@ pub fn describe_frames<E: Report, const N: usize>(error: &E, out: &mut Message<N
 #[macro_export]
 macro_rules! convert_source {
     ($name:ident, $variant:ident, from, $source:ty) => {
+        $crate::downcast!($name::$variant, $source);
         impl $crate::FromError<$source> for $name {
             fn from(value: $source) -> $name { $name::$variant(value) }
         }
@@ -70,6 +71,7 @@ macro_rules! error_enum {
             $($variant $(($source))? $({ $($field: $ty),* })?,)*
         }
 
+        $crate::downcast!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
@@ -99,6 +101,7 @@ macro_rules! error_enum {
 #[macro_export]
 macro_rules! Error {
     derive() ($visibility:vis struct $name:ident($inner_visibility:vis $source:ty);) => {
+        $crate::downcast!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::Report::describe(&self.0, out);
@@ -115,6 +118,7 @@ macro_rules! Error {
             fn from(value: $source) -> $name { $name(value) }
         }
 
+        $crate::downcast!(struct $name, $source);
         impl $name {
             pub fn source(&self) -> &$source { &self.0 }
             pub fn into_source(self) -> $source { self.0 }
@@ -123,6 +127,7 @@ macro_rules! Error {
     derive() ($visibility:vis enum $name:ident {
         $($variant:ident($source:ty)),+ $(,)?
     }) => {
+        $crate::downcast!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 match self {

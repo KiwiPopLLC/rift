@@ -48,6 +48,7 @@ macro_rules! error {
     ($name:ident, $label:expr) => {
         #[derive(Drop)]
         pub struct $name {}
+        $crate::downcast!($name);
 
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
@@ -100,6 +101,8 @@ macro_rules! source_error {
     ($name:ident, $source:ty) => {
         #[derive(Drop)]
         pub struct $name($source);
+        $crate::downcast!($name);
+        $crate::downcast!(struct $name, $source);
 
         impl $name {
             pub fn from(source: $source) -> $name { $name(source) }

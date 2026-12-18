@@ -17,6 +17,7 @@ pub struct Error<E> {
 impl<E> Error<E> {
     pub fn new(inner: E) -> Error<E> { Error { inner } }
     pub fn as_ref(&self) -> &E { &self.inner }
+    pub fn as_mut(&mut self) -> &mut E { &mut self.inner }
     pub fn into_inner(self) -> E { self.inner }
 
     pub fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Error<Field<'a, E, M>> {

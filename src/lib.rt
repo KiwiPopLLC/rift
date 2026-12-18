@@ -2,6 +2,8 @@
 //! causes before or after formatting them.
 
 mod macros;
+pub mod downcast;
+pub use downcast::{Downcast, Mismatch};
 pub mod chain;
 pub use chain::{Context, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
 
