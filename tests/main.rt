@@ -16,6 +16,17 @@ fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expecte
 }
 
 fn main() -> u8 {
+    let mut wide = [0u8; 40];
+    let max: u128 = 340282366920938463463374607431768211455;
+    let min: i128 = -170141183460469231731687303715884105727i128 - 1;
+    match render(&max, &mut wide) {
+        Ok(n) => if !matches(&wide, n, b"340282366920938463463374607431768211455") { return 230; },
+        _ => return 231,
+    }
+    match render(&min, &mut wide) {
+        Ok(n) => if !matches(&wide, n, b"-170141183460469231731687303715884105728") { return 232; },
+        _ => return 233,
+    }
     let code = named::run();
     if code != 0 { return code; }
     let code = recovery::run();

@@ -240,3 +240,5 @@ rattle build --unproved --crate-name app --output ./test-app \
 
 A successful test exits with zero. This build skips proofs. Use trusted
 local fixtures only.
+
+Integer reports cover signed and unsigned 128-bit values. A 40-byte buffer fits the smallest signed value including its minus sign.

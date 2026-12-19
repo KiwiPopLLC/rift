@@ -152,3 +152,21 @@ pub fn render_pretty<E: Report, const N: usize>(
     }
     out.copy_to(output)
 }
+
+impl Report for u128 {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        if *self >= 10 { (*self / 10).describe(out); }
+        out.byte(b'0' + (*self % 10) as u8);
+    }
+}
+
+impl Report for i128 {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        if *self < 0 {
+            out.byte(b'-');
+            ((-(*self + 1)) as u128 + 1).describe(out);
+        } else {
+            (*self as u128).describe(out);
+        }
+    }
+}
