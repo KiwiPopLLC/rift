@@ -28,6 +28,20 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    match rift::format!(48, b"{:*^8}|{:<5}|{:>6}|{:+#08x}", -42i32, 9u8, true, 42u32) {
+        Ok(t) => if !matches(&t, b"**-42***|9    |  true|+0x0002a") { return 221; },
+        _ => return 222,
+    }
+    match rift::format!(48, b"{:>4}|{:+05}|{:+05}|{:0<5}|{:_^5}", b"\xc3\xa9", 9i32, -9i32, 12u16, b"ab") {
+        Ok(t) => if !matches(&t, b"   \xc3\xa9|+0009|-0009|12000|_ab__") { return 223; },
+        _ => return 224,
+    }
+    match rift::format!(4, b"{:>4}", b"\xc3\xa9") {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 225,
+    }
+    match rift::format!(2, b"a{:+}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 226,
+    }
     let code = reports();
     if code != 0 { return code; }
     if !matches(&Failure::Http { code: 42 }, b"HTTP 0x002a bits=00101010") { return 206; }

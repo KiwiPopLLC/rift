@@ -5,10 +5,13 @@ use crate::{Report, Message, FormatError, FormatErrorKind};
 #[derive(Drop)]
 pub struct Key {
     start: usize, end: usize, index: usize,
+    align: u8, fill: u8, plus: bool,
     alternate: bool, zero: bool, width: usize, kind: u8,
 }
 
 fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
+
+fn alignment(byte: u8) -> bool { byte == b'<' || byte == b'>' || byte == b'^' }
 
 fn ident(byte: u8) -> bool {
     byte == b'_' || (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z')
@@ -48,12 +51,28 @@ impl Key {
             }
             end = *cursor;
         } else { return Err(invalid); }
+        let mut align = 0u8;
+        let mut fill = b' ';
+        let mut plus = false;
         let mut alternate = false;
         let mut zero = false;
         let mut width = 0usize;
         let mut kind = 0u8;
         if *cursor < M && bytes[*cursor] == b':' {
             *cursor += 1;
+            if *cursor + 1 < M && alignment(bytes[*cursor + 1]) && bytes[*cursor] != b'}' {
+                fill = bytes[*cursor];
+                if fill >= 128 || fill == b'{' { return Err(invalid); }
+                align = bytes[*cursor + 1];
+                *cursor += 2;
+            } else if *cursor < M && alignment(bytes[*cursor]) {
+                align = bytes[*cursor];
+                *cursor += 1;
+            }
+            if *cursor < M && (bytes[*cursor] == b'+' || bytes[*cursor] == b'-') {
+                plus = bytes[*cursor] == b'+';
+                *cursor += 1;
+            }
             if *cursor < M && bytes[*cursor] == b'#' {
                 alternate = true;
                 *cursor += 1;
@@ -75,11 +94,11 @@ impl Key {
         }
         if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
         *cursor += 1;
-        Ok(Key { start, end, index, alternate, zero, width, kind })
+        Ok(Key { start, end, index, align, fill, plus, alternate, zero, width, kind })
     }
 
     fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
-        if self.width == 0 && !self.zero {
+        if self.width == 0 && !self.zero && !self.plus {
             if self.kind == 0 {
                 if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
                 return Ok(true);
@@ -92,17 +111,19 @@ impl Key {
         if self.kind == b'?' {
             return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
         }
-        let mut bits = match value.integer_bits() {
-            core::Option::Some(bits) => bits,
-            core::Option::None => return Err(FormatError {
-                kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1,
-            }),
+        let mut bits = 0u128;
+        let numeric = match value.integer_bits() {
+            core::Option::Some(n) => { bits = n; true },
+            core::Option::None => false,
         };
+        if !numeric && self.kind != 0 {
+            return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
+        }
         let start = out.len;
         if self.width > N - start { out.full = true; return Ok(true); }
         let mut prefix = 0usize;
         if self.kind == 0 {
-            value.describe(out);
+            if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
             if out.len > start && out.bytes[start] == b'-' { prefix = 1; }
         } else {
             let radix = if self.kind == b'b' { 2u128 } else if self.kind == b'o' { 8u128 } else { 16u128 };
@@ -122,18 +143,37 @@ impl Key {
             }
             while count > 0 { count -= 1; out.byte(digits[count]); }
         }
-        // Shift digits in-place, keeping the sign or radix before zero fill.
-        if !out.full && out.len - start < self.width {
-            let pad = self.width - (out.len - start);
-            let at = if self.zero { start + prefix } else { start };
-            let mut i = out.len;
-            while i > at { i -= 1; out.bytes[i + pad] = out.bytes[i]; }
-            while i < at + pad {
-                out.bytes[i] = if self.zero { b'0' } else { b' ' };
-                i += 1;
-            }
-            out.len += pad;
+        if out.full { return Ok(true); }
+        if numeric && self.plus && (self.kind != 0 || prefix == 0) {
+            if out.len == N { out.full = true; return Ok(true); }
+            let mut pos = out.len;
+            while pos > start { out.bytes[pos] = out.bytes[pos - 1]; pos -= 1; }
+            out.bytes[start] = b'+';
+            out.len += 1;
+            prefix += 1;
         }
+        // Width is measured in scalar values for UTF-8, capacity in bytes.
+        let mut width = 0usize;
+        let mut pos = start;
+        while pos < out.len {
+            if out.bytes[pos] & 192 != 128 { width += 1; }
+            pos += 1;
+        }
+        if width >= self.width { return Ok(true); }
+        let pad = self.width - width;
+        if pad > N - out.len { out.full = true; return Ok(true); }
+        let zero = self.zero && numeric;
+        let left = if zero || self.align == b'>' || (self.align == 0 && numeric) { pad }
+            else if self.align == b'^' { pad / 2 } else { 0usize };
+        let fill = if zero { b'0' } else { self.fill };
+        // Numeric zero padding follows the sign and radix prefix.
+        let at = if zero { start + prefix } else { start };
+        let mut i = out.len;
+        while i > at { i -= 1; out.bytes[i + left] = out.bytes[i]; }
+        while i < at + left { out.bytes[i] = fill; i += 1; }
+        i = out.len + left;
+        while i < out.len + pad { out.bytes[i] = fill; i += 1; }
+        out.len += pad;
         Ok(true)
     }
 
