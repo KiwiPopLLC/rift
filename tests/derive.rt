@@ -181,7 +181,18 @@ rift::error_struct! {
     struct Wrapper { #[from] inner: App }
 }
 
+fn typed_context() -> u8 {
+    let request = Request { id: 8, source: ParseIntError::Empty };
+    let mut e = Error::new(App::from(request)).context(42u32);
+    if !e.is::<Request>() || !e.is::<App>() || !e.is::<u32>() { return 151; }
+    match e.downcast_mut::<Request>() { Ok(v) => v.id = 12, _ => return 152 }
+    match e.downcast::<Request>() { Ok(v) => if v.id != 12 { return 153; }, _ => return 154 }
+    let e = Error::new(Wrapper::from(App::Missing)).context(1u32);
+    match e.downcast::<App>() { Ok(App::Missing) => 0, _ => 155 }
+}
+
 fn conversions() -> u8 {
+    let rc = typed_context(); if rc != 0 { return rc; }
     let request: Result<(), Request> = Err(Request { id: 7, source: ParseIntError::Empty });
     let app: Result<(), App> = request.convert();
     let wrapper: Result<(), Wrapper> = app.convert();

@@ -234,16 +234,17 @@ fn main() -> u8 {
 Use `downcast_ref::<T>()` or `downcast_mut::<T>()` to borrow the source.
 Both return `Err(Mismatch {})` for a different variant. An owned
 `downcast::<T>()` returns the source on success and the whole original
-error on failure. Borrowed labels, owned context and nested `Error`
-wrappers forward these operations. Successful extraction drops the labels.
+error on failure. Byte-array labels and nested `Error` wrappers forward
+these operations. Typed context checks the label first. Successful
+extraction drops the other parts of the error.
 
-The compiler checks the set of possible targets through `Downcast<T>`.
+For a bare cause the compiler checks the possible targets through `Downcast<T>`.
 `error_enum!` registers each `#[from]` variant. A single-source tuple
 wrapper from `error!` or `#[derive(rift::Error)]` exposes its immediate
 source. For a custom leaf use `rift::downcast!(MyError);`. For a
 single-field variant use `rift::downcast!(App::Config, Config);`.
 Register at most one variant per target type. Extract nested application
-wrappers one at a time. Arbitrary unregistered types cannot be queried.
+wrappers one at a time. A bare cause requires a registered target.
 
 The [recovery tests](tests/recovery.rt) check mutation, mismatches,
 typed conversion and preservation of the rendered context on failure.
@@ -365,10 +366,9 @@ controls, quotes and backslashes. Unicode printability tables are omitted.
 `Error::context` and `Result::context` use `ContextLabel` to accept
 `&str` and `Owned<N>` while keeping the existing `Field` return type
 for byte labels. Code that specified the byte length via turbofish
-should let the label type be inferred. Typed downcasts follow the cause,
-including a borrowed string cause. Read an owned wrapper's label via
-`as_ref().context`. Unlike anyhow, a label of the same type does not
-shadow the cause during a downcast.
+should let the label type be inferred. Read a wrapper's label via
+`as_ref().context`. The outermost matching typed label shadows an
+inner label or cause of the same type during a downcast.
 
 ### Typed context labels
 
@@ -379,7 +379,42 @@ and supplies the `ContextLabel` implementation. For a standalone label
 implementing `Report` and `Drop`, use `rift::context_label!(Worker);`
 once. Omit that registration if the type already implements the trait.
 
-The [recovery tests](tests/recovery.rt) compare a worker label with
-anyhow. Use `error.as_mut().context` to edit the outer typed label and
-`error.into_inner().into_parts()` to recover both label and cause.
-Rift's ordinary downcast methods still search the cause only.
+Use `is`, `downcast_ref`, `downcast_mut` and `downcast` to search typed
+labels from the outside in, then the cause and its registered projections.
+A missing target returns a mismatch or the unchanged owned error.
+Use `error.into_inner().into_parts()` to retain both label and cause.
+
+```rattle
+fn main() -> u8 {
+    let mut error = rift::Error::msg(17u64).context(42u32);
+    match error.downcast_mut::<u32>() {
+        Ok(label) => *label = 43, Err(_) => return 1,
+    }
+    if *error.root_cause() != 17 { return 2; }
+    match error.downcast::<u32>() { Ok(43) => 0, _ => 3 }
+}
+```
+
+The [recovery tests](tests/recovery.rt) cover mutation, repeated types,
+nested errors, lazy labels, same-size distinct types and drop order
+against [anyhow](https://github.com/dtolnay/anyhow/blob/master/tests/test_downcast.rs).
+Rift also exposes immediate `#[from]` sources inside generated wrappers.
+Manually adding a variant projection with `downcast!(Enum::Variant, Ty)`
+only adds it to the bare cause's lookup table.
+
+Typed lookup through `ContextError` needs static labels and targets
+supported by the compiler's type identity mechanism. Use Rift's
+[bootstrap core](bootstrap/core/any.rt) with the supplied manifest.
+It compares compiler witness tables before retyping a borrow or moving
+a value. The standalone helpers are specific to this bootstrap core.
+The self-hosted `--unproved` build does not verify their unsafe operations.
+
+Built-in scalar causes, static strings, static byte messages, owned
+messages and generated errors supply `downcast::ContextSource`. For a
+custom static leaf, `rift::downcast!(MyError)` registers both lookups.
+If you implement `Downcast` by hand, use `rift::context_sources!(MyError,
+MySource)` once to list the supported immediate sources. The error itself
+is included automatically. Byte-array context uses `Field` and remains
+transparent to lookup. For a non-static typed label or borrowed message,
+use the concrete wrapper's fields or `into_parts()` instead of dynamic
+lookup. Rendering and direct access still work with borrowed data.

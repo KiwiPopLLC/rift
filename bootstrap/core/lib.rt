@@ -47,3 +47,5 @@ impl<'a> RefStr<'a> {
 #[lang = "option"]
 #[derive(Drop)]
 pub enum Option<T> { None, Some(T) }
+
+pub mod any;

@@ -26,6 +26,9 @@ rift::downcast!(Mode::Web, Wrapped);
 
 pub fn run() -> u8 {
     let labels = typed_labels(); if labels != 0 { return labels; }
+    let rc = labels_and_causes(); if rc != 0 { return rc; }
+    let rc = nested_sources(); if rc != 0 { return rc; }
+    let rc = cleanup(); if rc != 0 { return rc; }
     let rc = messages(); if rc != 0 { return rc; }
     let label = match rift::format!(16; b"worker ", 4u8) { Ok(v) => v, _ => return 105 };
     let value = Failure::from(ParseIntError::InvalidDigit { offset: 7, byte: b'!' });
@@ -108,4 +111,103 @@ fn typed_labels() -> u8 {
     match e.downcast::<u64>() { Ok(17) => {}, _ => return 230 }
     let success: Result<u32, Offline> = Ok(77);
     match success.context(Worker(5)) { Ok(77) => 0, _ => 231 }
+}
+
+rift::error_struct! {
+    #[error(b"queue {0}")]
+    struct Queue(u32);
+}
+
+fn labels_and_causes() -> u8 {
+    let failed: Result<(), Offline> = Err(Offline {});
+    let mut e = match failed.context(Worker(4)) { Err(e) => e, _ => return 10 };
+    if !e.is::<Worker>() || !e.is::<Offline>() || e.is::<Queue>() { return 11; }
+    match e.downcast_mut::<Worker>() { Ok(v) => v.0 = 9, _ => return 12 }
+    match e.downcast_ref::<Worker>() { Ok(v) => if v.0 != 9 { return 13; }, _ => return 14 }
+    let mut out = [0u8; 48];
+    let n = match rift::render(&e, &mut out) { Ok(n) => n, _ => return 15 };
+    if !crate::matches(&out, n, b"worker 9: offline") { return 16; }
+    let n = match rift::render(e.root_cause(), &mut out) { Ok(n) => n, _ => return 17 };
+    if !crate::matches(&out, n, b"offline") { return 18; }
+    match e.downcast::<Worker>() { Ok(Worker(9)) => {}, _ => return 19 }
+    let e = Error::msg(17u64).context(42u32);
+    match e.downcast_ref::<u64>() { Ok(v) => if *v != 17 { return 20; }, _ => return 21 }
+    match e.downcast::<u32>() { Ok(42) => {}, _ => return 22 }
+    let mut e = Error::msg(1u32).context(2u32).context(Worker(7)).context(3u32).context(b"job");
+    if e.is::<usize>() || e.is::<Queue>() || !e.is::<Worker>() { return 23; }
+    match e.downcast_mut::<u32>() {
+        Ok(v) => { if *v != 3 { return 24; } *v = 5; }, _ => return 25,
+    }
+    if *e.root_cause() != 1 { return 26; }
+    let e = match e.downcast::<Queue>() { Err(e) => e, _ => return 27 };
+    let n = match rift::render(&e, &mut out) { Ok(n) => n, _ => return 28 };
+    if !crate::matches(&out, n, b"job: 5: worker 7: 2: 1") { return 29; }
+    match e.downcast::<u32>() { Ok(5) => {}, _ => return 30 }
+    let mut e = Error::msg("disk").context("read");
+    match e.downcast_mut::<&str>() { Ok(v) => *v = "write", _ => return 31 }
+    let n = match rift::render(&e, &mut out) { Ok(n) => n, _ => return 32 };
+    if !crate::matches(&out, n, b"write: disk") { return 33; }
+    let e = Error::msg(1u64).context(2usize);
+    match e.downcast::<u64>() { Ok(1) => {}, _ => return 34 }
+    let label = match rift::format!(16; b"job") { Ok(v) => v, _ => return 35 };
+    let e = Error::msg(1u8).context(label);
+    if e.is::<rift::Owned<17>>() || !e.is::<rift::Owned<16>>() { return 36; }
+    match e.downcast::<rift::Owned<16>>() { Ok(v) => if v.len() == 3 { 0 } else { 37 }, _ => 38 }
+}
+
+fn make_worker() -> Worker { Worker(22) }
+
+fn nested_sources() -> u8 {
+    let failed: Result<(), Error<Offline>> = Err(Error::new(Offline {}));
+    let e = match failed.with_context(make_worker) { Err(e) => e, _ => return 57 };
+    if !e.is::<Offline>() { return 58; }
+    match e.downcast::<Worker>() { Ok(Worker(22)) => {}, _ => return 59 }
+    let e = Error::msg("offline").context(Worker(5));
+    if !e.is::<&str>() { return 39; }
+    match e.downcast::<Worker>() { Ok(Worker(5)) => {}, _ => return 40 }
+    let e = Error::msg(b"disk").context(Worker(6));
+    if !e.is::<&[u8; 4]>() || e.is::<&[u8; 5]>() { return 41; }
+    match e.downcast::<Worker>() { Ok(Worker(6)) => {}, _ => return 42 }
+    let source = Failure::from(Offline {});
+    let mut e = Error::new(source).context(Worker(7)).context(Queue(8));
+    if !e.is::<Offline>() || !e.is::<Failure>() || e.is::<ParseIntError>() { return 43; }
+    match e.downcast_mut::<Worker>() { Ok(v) => v.0 = 9, _ => return 44 }
+    let e = match e.downcast::<ParseIntError>() { Err(e) => e, _ => return 45 };
+    match e.downcast::<Worker>() { Ok(Worker(9)) => {}, _ => return 46 }
+    0
+}
+
+// The counters stay live in cleanup() until each error and its
+// extracted component are dropped. No destructor runs concurrently.
+struct Tracked { counter: *mut u32, weight: u32 }
+
+impl Drop for Tracked {
+    fn drop(&mut self) { unsafe { *self.counter += self.weight; } }
+}
+rift::context_label!(Tracked);
+rift::downcast!(Tracked);
+
+fn release(value: Tracked) {}
+
+fn cleanup() -> u8 {
+    let mut count = 0u32;
+    let pointer = &raw mut count;
+    let error = Error::new(Tracked { counter: pointer, weight: 1 })
+        .context(Tracked { counter: pointer, weight: 10 })
+        .context(Tracked { counter: pointer, weight: 100 });
+    let error = match error.downcast::<Worker>() { Err(e) => e, _ => return 47 };
+    if count != 0 { return 48; }
+    let label = match error.downcast::<Tracked>() { Ok(v) => v, _ => return 49 };
+    if count != 11 || label.weight != 100 { return 50; }
+    release(label);
+    if count != 111 { return 51; }
+    let e = Error::msg(42u32).context(Tracked { counter: pointer, weight: 1000 });
+    match e.downcast::<u32>() { Ok(42) => {}, _ => return 52 }
+    if count != 1111 { return 53; }
+    let e = Error::new(Tracked { counter: pointer, weight: 10000 }).context(7u32);
+    let cause = match e.downcast::<Tracked>() { Ok(v) => v, _ => return 54 };
+    if count != 1111 { return 55; }
+    release(cause);
+    if count != 11111 { return 56; }
+    0
 }

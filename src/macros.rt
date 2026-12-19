@@ -205,8 +205,9 @@ macro_rules! source_error {
     ($name:ident, $source:ty) => {
         #[derive(Drop)]
         pub struct $name($source);
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
         $crate::downcast!(struct $name, $source);
+        $crate::context_sources!($name, $source);
 
         impl $name {
             pub fn from(source: $source) -> $name { $name(source) }

@@ -187,7 +187,9 @@ macro_rules! error_enum {
             $($variant $(($source))? $(($($plain),+))? $({ $($field: $ty),* })?,)*
         }
 
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!(@collect $name, []
+            $( $(([$marker] $source))? $($( ([$($attr)?] $ty) )*)? )*);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
@@ -221,7 +223,8 @@ macro_rules! error_enum {
 #[macro_export]
 macro_rules! Error {
     derive() ($visibility:vis struct $name:ident($inner_visibility:vis $source:ty);) => {
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!($name, $source);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
@@ -289,7 +292,8 @@ macro_rules! error_struct {
     (#[error($($parts:tt)*)] $visibility:vis struct $name:ident (#[$marker:ident] $vis:vis $ty:ty $(,)?);) => {
         #[derive(Drop)]
         $visibility struct $name($vis $ty);
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!(@collect $name, [] ([$marker] $ty));
         $crate::impl_into_error!($name);
         $crate::error_struct!(@source $marker $name $ty);
         impl $crate::Report for $name {
@@ -339,7 +343,8 @@ macro_rules! error_struct {
         #[derive(Drop)]
         $visibility struct $name { $($vis $field: $ty,)+ }
 
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!(@collect $name, [] $(([$($attr)?] $ty))+);
         $crate::impl_into_error!($name);
         $crate::error_enum!(@named_from [$name] $(([$($attr)?] $field $ty))+);
         impl $crate::Report for $name {
