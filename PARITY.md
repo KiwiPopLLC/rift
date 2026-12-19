@@ -15,7 +15,11 @@ The second reference is [thiserror 2.0.21](https://docs.rs/thiserror/2.0.21/this
 
 Use a typed error while inspecting application-specific causes. The boxed
 path is useful when callers need one return type for several concrete
-errors. A failed downcast preserves the error.
+errors. A failed downcast preserves the error. The
+[boxed source tests](tests/derive.rt) cover both conversions, context and
+transparent wrappers. Nested source frames support shared downcasts through
+`Report::project_frame`. Mutable and owned box downcasts only reach values
+stored individually.
 
 ## Remaining differences
 

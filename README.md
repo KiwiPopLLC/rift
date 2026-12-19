@@ -290,8 +290,10 @@ or consuming access, use the whole error's downcast methods instead.
 
 Generated errors and built-in numeric causes support frame lookup. A
 custom static leaf can include `rift::leaf_frame!();` inside its `Report`
-implementation. A custom wrapper can implement `Report::frame_ref` to
-follow its own source layout. Reports without this hook, borrowed text
+implementation. A custom wrapper can implement `Report::project_frame`
+to return `Projection::new(self)` at index zero and delegate later indices
+to its source. This supports typed and boxed chains. Implementing only
+`Report::frame_ref` supports typed chains. Reports without either hook, borrowed text
 and label frames still render and participate in traversal, but return
 `Mismatch` on frame lookup. See [the source tests](tests/derive.rt) for
 the same transparent and named wrapper cases as Rust's thiserror.
@@ -490,9 +492,11 @@ As in [anyhow's boxed conversions](https://docs.rs/anyhow/latest/anyhow/struct.E
 `into_boxed_dyn_error` hides the concrete error from downcasts while
 `reallocate_into_boxed_dyn_error_without_backtrace` keeps it accessible.
 Both allocate here. Rift has no backtrace capture or Send/Sync guarantee.
-A preassembled report contributes its source frames to display and
-iteration, but only explicitly boxed values and labels have identity
-witnesses for recovery. Attach labels after boxing for individual access.
+For both conversions, use `source()`, `root_cause()` or `chain()` and
+`Frame::downcast_ref` to borrow typed causes inside a preassembled report.
+Transparent wrappers forward the wrapped error's sources. The box's own
+downcasts still target explicitly boxed values and labels. Attach labels
+after boxing for mutable or owned recovery.
 `root_cause()` returns a frame or `End` for an empty custom report.
 Each boxed value has 4096 bytes of rendering scratch space, in addition
 to the caller's output bound. Overflow leaves the destination unchanged.

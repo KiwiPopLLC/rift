@@ -30,6 +30,9 @@ impl<'a, E: Report> Report for &'a E {
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
         E::frame_ref::<T>(*self, index)
     }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        E::project_frame(*self, index)
+    }
     fn debug_as_display(&self) -> bool { E::debug_as_display(*self) }
     fn format_count(&self) -> core::Option<usize> { E::format_count(*self) }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {

@@ -2,7 +2,7 @@
 //! causes before or after formatting them.
 
 pub mod boxed;
-pub use boxed::BoxError;
+pub use boxed::{BoxError, Projection};
 mod macros;
 pub mod downcast;
 pub use downcast::{Downcast, Mismatch};
@@ -53,6 +53,9 @@ pub trait Report {
 
     /// Typed lookup is opt-in so borrowed reports remain usable.
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        match self.project_frame(index) { Ok(view) => view.downcast_ref::<T>(), Err(e) => Err(e) }
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, Mismatch> {
         Err(Mismatch {})
     }
 
@@ -71,6 +74,10 @@ impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
         if index == 0 { return Err(Mismatch {}); }
         self.cause.frame_ref::<T>(index - 1)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, Mismatch> {
+        if index == 0 { return Err(Mismatch {}); }
+        self.cause.project_frame(index - 1)
     }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { out.text(self.name); }

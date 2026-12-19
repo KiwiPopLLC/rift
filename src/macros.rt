@@ -153,7 +153,7 @@ macro_rules! error {
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             $crate::leaf_frame!(@wrapper this index {
-                $crate::Report::frame_ref(&this.0, index - 1)
+                $crate::downcast::Lookup::report(&this.0, index - 1)
             });
 
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
@@ -176,7 +176,7 @@ macro_rules! error {
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             $crate::leaf_frame!(@wrapper this index {
-                $crate::Report::frame_ref(&this.0, index)
+                $crate::downcast::Lookup::report(&this.0, index)
             });
 
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {

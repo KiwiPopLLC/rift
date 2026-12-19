@@ -16,6 +16,9 @@ pub trait Source {
     fn source_frame<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
         match self.borrow() { Ok(v) => v.frame_ref(index), Err(e) => Err(e) }
     }
+    fn source_projection(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        match self.borrow() { Ok(v) => v.project_frame(index), Err(e) => Err(e) }
+    }
     fn source_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if let Ok(v) = self.borrow() { v.describe_at(index, out); }
     }
@@ -203,10 +206,10 @@ macro_rules! error_enum {
         $crate::error_enum!(@select [$($action)*] [$($cause)?] $($tail)*)
     };
     (@select [lookup $i:ident (transparent)] [$cause:ident]) => {
-        $crate::Report::frame_ref($cause, $i)
+        $crate::downcast::Lookup::report($cause, $i)
     };
     (@select [lookup $i:ident ($($parts:tt)*)] [$cause:ident]) => {
-        $crate::derive::Source::source_frame($cause, $i - 1)
+        $crate::downcast::Lookup::source($cause, $i - 1)
     };
     (@select [lookup $i:ident ($($parts:tt)*)] []) => { Err($crate::Mismatch {}) };
     (@select [depth ($($parts:tt)*)] [$($cause:ident)?]) => {
@@ -344,7 +347,7 @@ macro_rules! Error {
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             $crate::leaf_frame!(@wrapper this index {
-                $crate::Report::frame_ref(&this.0, index)
+                $crate::downcast::Lookup::report(&this.0, index)
             });
 
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
@@ -376,7 +379,7 @@ macro_rules! Error {
         impl $crate::Report for $name {
             $crate::leaf_frame!(@wrapper this index {
                 match this {
-                    $($name::$variant(source) => $crate::Report::frame_ref(source, index),)*
+                    $($name::$variant(source) => $crate::downcast::Lookup::report(source, index),)*
                 }
             });
 

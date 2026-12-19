@@ -242,6 +242,31 @@ impl<'a> Downcast<&'a str> for &'a str {
     fn take(self) -> Result<Self, Self> { Ok(self) }
 }
 
+/// Select the typed hook for ordinary chains and the erased hook when
+/// walking through a box. Keep custom frame_ref implementations working.
+pub trait Lookup<'a> {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch>;
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch>;
+}
+
+impl<'a, T: core::any::Any> Lookup<'a> for &'a T {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch> {
+        value.frame_ref(index)
+    }
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch> {
+        value.source_frame(index)
+    }
+}
+
+impl<'a> Lookup<'a> for crate::Projection<'a> {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch> {
+        value.project_frame(index)
+    }
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch> {
+        value.source_projection(index)
+    }
+}
+
 /// Include inside a static leaf's Report implementation to opt in to
 /// exact type lookup when walking an error chain.
 #[macro_export]
@@ -254,6 +279,12 @@ macro_rules! leaf_frame {
                     Ok(v) => Ok(v), Err(_) => Err($crate::Mismatch {}),
                 };
             }
+            let $owner = self;
+            let $i = index;
+            $lookup
+        }
+        fn project_frame(&self, index: usize) -> Result<$crate::Projection<'_>, $crate::Mismatch> {
+            if index == 0 { return Ok($crate::Projection::new(self)); }
             let $owner = self;
             let $i = index;
             $lookup

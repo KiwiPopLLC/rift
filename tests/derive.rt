@@ -20,6 +20,7 @@ rift::error_enum! {
 }
 
 pub fn run() -> u8 {
+    let boxes = boxed_frames(); if boxes != 0 { return boxes; }
     let frames = frame_types(); if frames != 0 { return frames; }
     let rc = tuple_structs(); if rc != 0 { return rc; }
     let named = conversions();
@@ -288,5 +289,55 @@ fn frame_types() -> u8 {
     match chain.nth(1) { Ok(f) => if !f.is::<Failure>() { return 31; }, _ => return 32 }
     match chain.next() { Ok(f) => if !f.is::<ParseIntError>() { return 33; }, _ => return 34 }
     if let Some(_) = rift::anyhow!(b"literal").source() { return 35; }
+    0
+}
+
+rift::error_enum! {
+    enum Service {
+        #[error(b"network")]
+        Network(#[from] Request),
+        #[error(transparent)]
+        Transparent(#[source] Request),
+    }
+}
+
+fn service(id: u32, transparent: bool) -> Service {
+    let r = Request { id, source: ParseIntError::InvalidDigit { offset: 0, byte: b'x' } };
+    if transparent { Service::Transparent(r) } else { Service::from(r) }
+}
+
+fn boxed_frames() -> u8 {
+    use core::Option::{Some, None};
+    let mut id = 0u32;
+    while id < 256 {
+        let mut mode = 0u32;
+        while mode < 5 {
+            let transparent = mode == 1 || mode == 3;
+            let exposed = mode == 2 || mode == 3;
+            let e = Error::new(service(id, transparent));
+            let result = if mode == 4 { e.context(42u32).into_boxed_dyn_error() }
+                else if exposed { e.reallocate_into_boxed_dyn_error_without_backtrace() }
+                else { e.into_boxed_dyn_error() };
+            let b = match result { Ok(b) => b, Err(_) => return 31 };
+            if b.is::<Service>() != exposed || b.is::<Request>() { return 32; }
+            if b.display().is::<Service>() != exposed { return 33; }
+            let mut f = match b.source() { Some(f) => f, None => return 34 };
+            if mode == 4 {
+                if !f.is::<Service>() { return 35; }
+                f = match f.source() { Some(v) => v, None => return 36 };
+            }
+            if !transparent {
+                match f.downcast_ref::<Request>() {
+                    Ok(r) => if r.id != id { return 37; }, Err(_) => return 38,
+                }
+                f = match f.source() { Some(v) => v, None => return 39 };
+            }
+            if !f.is::<ParseIntError>() || f.is::<Request>() { return 40; }
+            if let Some(_) = f.source() { return 41; }
+            if let Ok(_) = b.project_frame(b.depth()) { return 42; }
+            mode += 1;
+        }
+        id += 1;
+    }
     0
 }

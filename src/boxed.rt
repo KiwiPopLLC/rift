@@ -3,6 +3,30 @@ use crate::{Chain, Downcast, Error, Frame, Message, Mismatch, Report};
 use core::any::{Any, TypeId};
 use core::mem;
 
+/// A shared, type-checked view of a static concrete frame. The reference
+/// carries the source lifetime even when the underlying value has size zero.
+#[derive(Copy)]
+pub struct Projection<'a> {
+    id: TypeId,
+    address: *const u8,
+    borrow: &'a [u8; 0],
+}
+
+impl<'a> Projection<'a> {
+    pub fn new<E: Any>(value: &'a E) -> Self {
+        // Keep the original pointer and its provenance. The empty marker
+        // binds this view to the input borrow without reading any bytes.
+        Self { id: TypeId::of::<E>(), address: value as *const E as *const u8, borrow: b"" }
+    }
+
+    pub fn downcast_ref<T: Any>(&self) -> Result<&'a T, Mismatch> {
+        if !self.id.is::<T>() { return Err(Mismatch {}); }
+        // Only new constructs this pair. The address still points at the
+        // original aligned E, now known to be T, borrowed for 'a.
+        Ok(unsafe { &*(self.address as *const T) })
+    }
+}
+
 pub struct BoxError { head: *mut Node }
 
 struct Block<E> { header: Node, value: E }
@@ -16,6 +40,7 @@ struct Node {
     exposed: bool,
     destroy: fn(*mut u8),
     describe: fn(*mut u8, bool, usize, &mut Message<4096>),
+    project: fn(&Node, usize) -> Result<Projection<'_>, Mismatch>,
     depth: fn(*mut u8) -> usize,
 }
 
@@ -29,6 +54,16 @@ fn moved(p: *mut u8) {}
 fn describe<E: Report>(p: *mut u8, full: bool, index: usize, out: &mut Message<4096>) {
     let value = unsafe { &*(p as *const E) };
     if full { value.describe(out); } else { value.describe_at(index, out); }
+}
+
+fn project<E: Report + Any>(node: &Node, index: usize) -> Result<Projection<'_>, Mismatch> {
+    // The allocation pairs this callback with its own live payload.
+    let value = unsafe { &*(node.payload as *const E) };
+    if index == 0 {
+        if !node.exposed { return Err(Mismatch {}); }
+        return Ok(Projection::new(value));
+    }
+    value.project_frame(index)
 }
 
 fn depth<E: Report>(p: *mut u8) -> usize {
@@ -49,7 +84,7 @@ fn allocate<E: Any + Report + Drop>(value: E, next: *mut Node, exposed: bool) ->
     let payload = unsafe { &raw mut (*ptr).value } as *mut u8;
     let header = Node {
         next, base, bytes, payload, exposed, id: TypeId::of::<E>(),
-        destroy: destroy::<E>, describe: describe::<E>, depth: depth::<E>,
+        destroy: destroy::<E>, describe: describe::<E>, depth: depth::<E>, project: project::<E>,
     };
     unsafe {
         mem::store(ptr, Block { header, value });
@@ -185,12 +220,12 @@ impl Report for BoxError {
         }
     }
 
-    fn frame_ref<T: Any>(&self, index: usize) -> Result<&T, Mismatch> {
+    fn project_frame(&self, index: usize) -> Result<Projection<'_>, Mismatch> {
         let (p, offset) = self.locate(index);
-        // Only a node's own frame has a stored identity witness.
+        // The shared owner keeps the selected node and payload alive.
         unsafe {
-            if offset != 0 || !(*p).exposed || !(*p).id.is::<T>() { return Err(Mismatch {}); }
-            Ok(&*((*p).payload as *const T))
+            let lookup = (*p).project;
+            lookup(&*p, offset)
         }
     }
 

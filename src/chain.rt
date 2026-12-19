@@ -72,6 +72,9 @@ impl<E: Report> Report for Error<E> {
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
         self.inner.frame_ref::<T>(index)
     }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        self.inner.project_frame(index)
+    }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         self.inner.describe_at(index, out);
     }
@@ -243,6 +246,10 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
         if index == 0 { return Err(crate::Mismatch {}); }
         self.cause.frame_ref::<T>(index - 1)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        if index == 0 { return Err(crate::Mismatch {}); }
+        self.cause.project_frame(index - 1)
     }
 
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
