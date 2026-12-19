@@ -25,6 +25,7 @@ enum Mode {
 rift::downcast!(Mode::Web, Wrapped);
 
 pub fn run() -> u8 {
+    let rc = messages(); if rc != 0 { return rc; }
     let label = match rift::format!(16; b"worker ", 4u8) { Ok(v) => v, _ => return 105 };
     let value = Failure::from(ParseIntError::InvalidDigit { offset: 7, byte: b'!' });
     let mut error = Error::new(value).context(b"api").context_owned(label).context(b"start");
@@ -63,4 +64,22 @@ pub fn run() -> u8 {
         Ok(_) => return 121,
     }
     0
+}
+
+fn messages() -> u8 {
+    let mut error = Error::msg(42u32).context(b"port");
+    let mut text = [0u8; 16];
+    let len = match rift::render(&error, &mut text) { Ok(n) => n, _ => return 154 };
+    if !crate::matches(&text, len, b"port: 42") { return 155; }
+    match error.downcast_mut::<u32>() { Ok(v) => *v = 43, _ => return 156 }
+    if *error.root_cause() != 43 { return 157; }
+    match error.downcast::<u32>() { Ok(43) => {}, _ => return 158 }
+    let flag = false;
+    match rift::anyhow!(flag).downcast::<bool>() { Ok(false) => {}, _ => return 159 }
+    let missing = Error::msg(b"missing");
+    match missing.downcast::<&[u8; 7]>() {
+        Ok(v) => if !crate::matches(v, 7, b"missing") { return 160; }, _ => return 161,
+    }
+    let label = match rift::format!(16; b"task ", 3u8) { Ok(v) => v, _ => return 162 };
+    match Error::msg(label).downcast::<rift::Owned<16>>() { Ok(_) => 0, _ => 163 }
 }

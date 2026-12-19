@@ -76,8 +76,8 @@ impl<'a, const M: usize> RootCause for Text<'a, M> {
     fn root_cause(&self) -> &Text<'a, M> { self }
 }
 
-impl<'a, const M: usize> Error<Text<'a, M>> {
-    pub fn msg(bytes: &'a [u8; M]) -> Error<Text<'a, M>> { Error::new(Text { bytes }) }
+impl<E> Error<E> {
+    pub fn msg<T: IntoError<Cause = E>>(message: T) -> Error<E> { message.into_error() }
 }
 
 pub fn anyhow<'a, const M: usize>(bytes: &'a [u8; M]) -> Error<Text<'a, M>> {
@@ -287,7 +287,7 @@ pub fn into_error<T: IntoError>(value: T) -> Error<T::Cause> {
 
 impl<'a, const M: usize> IntoError for &'a [u8; M] {
     type Cause = Text<'a, M>;
-    fn into_error(self) -> Error<Self::Cause> { Error::msg(self) }
+    fn into_error(self) -> Error<Self::Cause> { Error::new(Text { bytes: self }) }
 }
 
 impl<E> IntoError for Error<E> {
@@ -313,3 +313,29 @@ macro_rules! impl_into_error {
 crate::impl_into_error!(crate::ParseIntError);
 crate::impl_into_error!(Condition);
 crate::impl_into_error!(crate::Formatted);
+
+
+macro_rules! scalar_message {
+    ($ty:ty) => {
+        crate::impl_into_error!($ty);
+        crate::downcast!($ty);
+        impl RootCause for $ty {
+            type Root = $ty;
+            fn root_cause(&self) -> &$ty { self }
+        }
+    };
+}
+
+scalar_message!(bool);
+scalar_message!(i8);
+scalar_message!(i16);
+scalar_message!(i32);
+scalar_message!(i64);
+scalar_message!(i128);
+scalar_message!(isize);
+scalar_message!(u8);
+scalar_message!(u16);
+scalar_message!(u32);
+scalar_message!(u64);
+scalar_message!(u128);
+scalar_message!(usize);

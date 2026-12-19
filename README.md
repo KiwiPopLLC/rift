@@ -349,3 +349,10 @@ Use `#[error(b"missing")] struct Missing;` for a unit error or
 positional fields. A single tuple field marked `#[source]` contributes
 a cause. Marking it `#[from]` also implements conversion and downcasting.
 See [typed struct examples](tests/derive.rt).
+
+`Error::msg` uses `IntoError` and retains the concrete message type.
+Integer and boolean values support typed recovery through context,
+including mutation via `downcast_mut`. Borrowed text is stored in
+`Text` and can be recovered as `&[u8; M]` with its original length.
+An owned formatted message can be recovered as `Owned<N>` with its
+original capacity. Downcasts still require a registered target type.
