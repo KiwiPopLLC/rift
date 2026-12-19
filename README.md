@@ -369,3 +369,17 @@ should let the label type be inferred. Typed downcasts follow the cause,
 including a borrowed string cause. Read an owned wrapper's label via
 `as_ref().context`. Unlike anyhow, a label of the same type does not
 shadow the cause during a downcast.
+
+### Typed context labels
+
+`Error::context` and `Result::context` also accept integer and boolean
+values and concrete types registered by `impl_into_error!`, including
+`error_struct!` and `error_enum!` types. Registration requires `Drop`
+and supplies the `ContextLabel` implementation. For a standalone label
+implementing `Report` and `Drop`, use `rift::context_label!(Worker);`
+once. Omit that registration if the type already implements the trait.
+
+The [recovery tests](tests/recovery.rt) compare a worker label with
+anyhow. Use `error.as_mut().context` to edit the outer typed label and
+`error.into_inner().into_parts()` to recover both label and cause.
+Rift's ordinary downcast methods still search the cause only.

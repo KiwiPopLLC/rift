@@ -339,9 +339,23 @@ impl<const N: usize> IntoError for crate::Owned<N> {
     fn into_error(self) -> Error<Self::Cause> { Error::new(self) }
 }
 
+/// Register a concrete application type as a typed context label.
+#[macro_export]
+macro_rules! context_label {
+    ($ty:ty) => {
+        impl<RiftCause> $crate::ContextLabel<RiftCause> for $ty {
+            type Wrapped = $crate::ContextError<$ty, RiftCause>;
+            fn wrap(self, cause: RiftCause) -> Self::Wrapped {
+                $crate::ContextError { context: self, cause }
+            }
+        }
+    };
+}
+
 #[macro_export]
 macro_rules! impl_into_error {
     ($ty:ty) => {
+        $crate::context_label!($ty);
         impl $crate::IntoError for $ty {
             type Cause = $ty;
             fn into_error(self) -> $crate::Error<Self::Cause> { $crate::Error::new(self) }

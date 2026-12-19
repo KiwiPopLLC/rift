@@ -25,6 +25,7 @@ enum Mode {
 rift::downcast!(Mode::Web, Wrapped);
 
 pub fn run() -> u8 {
+    let labels = typed_labels(); if labels != 0 { return labels; }
     let rc = messages(); if rc != 0 { return rc; }
     let label = match rift::format!(16; b"worker ", 4u8) { Ok(v) => v, _ => return 105 };
     let value = Failure::from(ParseIntError::InvalidDigit { offset: 7, byte: b'!' });
@@ -82,4 +83,29 @@ fn messages() -> u8 {
     }
     let label = match rift::format!(16; b"task ", 3u8) { Ok(v) => v, _ => return 162 };
     match Error::msg(label).downcast::<rift::Owned<16>>() { Ok(_) => 0, _ => 163 }
+}
+
+rift::error_struct! {
+    #[error(b"worker {0}")]
+    struct Worker(u32);
+}
+
+fn typed_labels() -> u8 {
+    let failed: Result<(), Offline> = Err(Offline {});
+    let mut e = match failed.context(Worker(4)) { Err(e) => e, _ => return 221 };
+    let mut out = [0u8; 48];
+    let n = match rift::render(&e, &mut out) { Ok(n) => n, _ => return 222 };
+    if !crate::matches(&out, n, b"worker 4: offline") { return 223; }
+    e.as_mut().context.0 = 9;
+    if !e.is::<Offline>() { return 224; }
+    let (worker, cause) = e.into_inner().into_parts();
+    if worker.0 != 9 { return 225; }
+    let n = match rift::render(&cause, &mut out) { Ok(n) => n, _ => return 226 };
+    if !crate::matches(&out, n, b"offline") { return 227; }
+    let e = Error::msg(17u64).context(42u32);
+    let n = match rift::render(&e, &mut out) { Ok(n) => n, _ => return 228 };
+    if !crate::matches(&out, n, b"42: 17") || e.as_ref().context != 42 { return 229; }
+    match e.downcast::<u64>() { Ok(17) => {}, _ => return 230 }
+    let success: Result<u32, Offline> = Ok(77);
+    match success.context(Worker(5)) { Ok(77) => 0, _ => 231 }
 }
