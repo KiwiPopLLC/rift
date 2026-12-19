@@ -146,16 +146,45 @@ macro_rules! error_enum {
     (@select [frame $out:ident $i:ident ($($parts:tt)*) $({ $($field:ident),* })?] [$($cause:ident)?]) => {
         $crate::error_frame!($out, $i, ($($parts)*) $($cause)? $({ $($field),* })?);
     };
-    ($visibility:vis enum $name:ident {
+    // Assign hygienic bindings to ordinary tuple fields. Keep source
+    // annotations separate so only marked payloads extend the cause chain.
+    ($visibility:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::error_enum!(@parse [$visibility enum $name] [] $($body)* ,);
+    };
+    (@parse [$($head:tt)*] [$($done:tt)*] $(,)?) => {
+        $crate::error_enum!(@emit $($head)* { $($done)* });
+    };
+    (@parse [$($head:tt)*] [$($done:tt)*] #[error($($parts:tt)*)] $variant:ident
+        ($($ty:ty),+ $(,)?), $($rest:tt)*) => {
+        $crate::error_enum!(@bind [$($head)*] [$($done)*] [#[error($($parts)*)] $variant]
+            [$($rest)*] [] [a b c d e f g h] $($ty,)+);
+    };
+    (@bind $head:tt $done:tt $variant:tt $rest:tt [$($fields:tt)*]
+        [$field:ident $($more:ident)*] $ty:ty, $($types:tt)*) => {
+        $crate::error_enum!(@bind $head $done $variant $rest [$($fields)* ($field $ty)]
+            [$($more)*] $($types)*);
+    };
+    (@bind $head:tt [$($done:tt)*] [$($variant:tt)*] [$($rest:tt)*] [$($fields:tt)*] $more:tt) => {
+        $crate::error_enum!(@parse $head [$($done)* $($variant)* [$($fields)*],] $($rest)*);
+    };
+    (@parse $head:tt [$($done:tt)*] #[error($($parts:tt)*)] $variant:ident
+        $(($($tuple:tt)*))? $({$($named:tt)*})?, $($rest:tt)*) => {
+        $crate::error_enum!(@parse $head [$($done)* #[error($($parts)*)] $variant
+            $(($($tuple)*))? $({$($named)*})?,] $($rest)*);
+    };
+    (@select [frame $out:ident $i:ident ($pattern:literal) [$($arg:ident),+]] []) => {
+        if $i == 0 { $out.fields($pattern, $crate::arguments!($($arg),+)); }
+    };
+    (@emit $visibility:vis enum $name:ident {
         $(
             #[error($($parts:tt)*)]
-            $variant:ident $((#[$marker:ident] $source:ty))?
+            $variant:ident $((#[$marker:ident] $source:ty))? $([$(($arg:ident $plain:ty))+])?
                 $({ $($(#[$attr:ident])? $field:ident: $ty:ty),* $(,)? })?
         ),+ $(,)?
     }) => {
         #[derive(Drop)]
         $visibility enum $name {
-            $($variant $(($source))? $({ $($field: $ty),* })?,)*
+            $($variant $(($source))? $(($($plain),+))? $({ $($field: $ty),* })?,)*
         }
 
         $crate::downcast!($name);
@@ -167,7 +196,7 @@ macro_rules! error_enum {
 
             fn depth(&self) -> usize {
                 match self {
-                    $($name::$variant $(($marker))? $({ $($field),* })? => {
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
                         $crate::error_enum!(@select [depth ($($parts)*)] [$($marker)?]
                             $($( ([$($attr)?] $field $field) )*)?)
                     },)*
@@ -176,8 +205,8 @@ macro_rules! error_enum {
 
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
                 match self {
-                    $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_enum!(@select [frame out index ($($parts)*) $({ $($field),* })?]
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [frame out index ($($parts)*) $([$($arg),+])? $({ $($field),* })?]
                             [$($marker)?] $($( ([$($attr)?] $field $field) )*)?);
                     },)*
                 }

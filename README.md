@@ -333,3 +333,12 @@ downcast. Additional fields on such a conversion are rejected. Use
 Transparent wrappers forward the inner frames without adding a label.
 [The conversion tests](tests/derive.rt) check nested rendering, mutable
 access and recovery of the original error on a failed downcast.
+
+### Positional error fields
+
+`error_enum!` accepts ordinary tuple variants with one to eight fields.
+For example, `#[error(b"unexpected {0:#x}")] Code(u32)` formats a code
+in hexadecimal. Numbered placeholders can reorder fields and use the
+same format options as `rift::format!`. Plain tuple fields do not add
+causes. Keep `#[source]` and `#[from]` on single-source variants, or
+use named fields to combine a source with context.

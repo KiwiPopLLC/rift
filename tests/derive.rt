@@ -2,6 +2,10 @@ use rift::{Report, Error, ParseIntError, ResultExt, FromError};
 
 rift::error_enum! {
     enum Failure {
+        #[error(b"unexpected {0:#x}")]
+        Code(u32),
+        #[error(b"{1} was {0}, wanted {2:03}")]
+        Mismatch(u32, bool, u8),
         #[error(b"absent")]
         Missing,
         #[error(b"HTTP ", code, b" retry=", retry)]
@@ -23,6 +27,13 @@ pub fn run() -> u8 {
     let code = typed();
     if code != 0 { return code; }
     let mut message = [0u8; 80];
+    let code = Failure::Code(42);
+    if code.depth() != 1 { return 233; }
+    let n = match rift::render(&code, &mut message) { Ok(n) => n, _ => return 234 };
+    if !crate::matches(&message, n, b"unexpected 0x2a") { return 235; }
+    let mismatch = Failure::Mismatch(10, true, 7);
+    let n = match rift::render(&mismatch, &mut message) { Ok(n) => n, _ => return 236 };
+    if !crate::matches(&message, n, b"true was 10, wanted 007") { return 237; }
     let status = Failure::Status { code: 503, retry: true };
     let n = match rift::render(&status, &mut message) { Ok(n) => n, Err(_) => return 60 };
     if !crate::matches(&message, n, b"HTTP 503 retry=true") { return 61; }
