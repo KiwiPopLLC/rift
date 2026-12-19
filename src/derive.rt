@@ -274,6 +274,65 @@ macro_rules! Error {
 /// error_enum! variant. Plain fields may carry additional context.
 #[macro_export]
 macro_rules! error_struct {
+    (#[error($pattern:literal)] $visibility:vis struct $name:ident;) => {
+        #[derive(Drop)]
+        $visibility struct $name;
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                out.fields($pattern, $crate::arguments!());
+            }
+        }
+    };
+
+    (#[error($($parts:tt)*)] $visibility:vis struct $name:ident (#[$marker:ident] $vis:vis $ty:ty $(,)?);) => {
+        #[derive(Drop)]
+        $visibility struct $name($vis $ty);
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        $crate::error_struct!(@source $marker $name $ty);
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+            fn depth(&self) -> usize {
+                let cause = &self.0;
+                $crate::error_depth!(($($parts)*) cause)
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                let cause = &self.0;
+                $crate::error_frame!(out, index, ($($parts)*) cause);
+            }
+        }
+    };
+    (@source source $name:ident $ty:ty) => {};
+    (@source from $name:ident $ty:ty) => {
+        $crate::downcast!(struct $name, $ty);
+        impl $crate::FromError<$ty> for $name {
+            fn from(value: $ty) -> $name { $name(value) }
+        }
+    };
+
+    (#[error($pattern:literal)] $visibility:vis struct $name:ident ($($vis:vis $ty:ty),+ $(,)?);) => {
+        #[derive(Drop)]
+        $visibility struct $name($($vis $ty),+);
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        $crate::error_struct!(@tuple $name $pattern [] [a b c d e f g h] $($ty,)+);
+    };
+    (@tuple $name:ident $pattern:literal [$($done:ident)*] [$next:ident $($more:ident)*] $ty:ty, $($rest:tt)*) => {
+        $crate::error_struct!(@tuple $name $pattern [$($done)* $next] [$($more)*] $($rest)*);
+    };
+    (@tuple $name:ident $pattern:literal [$($field:ident)+] $more:tt) => {
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                let $name($($field),+) = self;
+                out.fields($pattern, $crate::arguments!($($field),+));
+            }
+        }
+    };
+
     (#[error($($parts:tt)*)] $visibility:vis struct $name:ident {
         $($(#[$attr:ident])? $vis:vis $field:ident: $ty:ty),+ $(,)?
     }) => {

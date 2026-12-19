@@ -342,3 +342,10 @@ in hexadecimal. Numbered placeholders can reorder fields and use the
 same format options as `rift::format!`. Plain tuple fields do not add
 causes. Keep `#[source]` and `#[from]` on single-source variants, or
 use named fields to combine a source with context.
+
+`error_struct!` supports unit and tuple errors as well as named fields.
+Use `#[error(b"missing")] struct Missing;` for a unit error or
+`#[error(b"range {0}..{1}")] struct Bounds(u32, u32);` for up to eight
+positional fields. A single tuple field marked `#[source]` contributes
+a cause. Marking it `#[from]` also implements conversion and downcasting.
+See [typed struct examples](tests/derive.rt).

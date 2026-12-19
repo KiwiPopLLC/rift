@@ -20,6 +20,7 @@ rift::error_enum! {
 }
 
 pub fn run() -> u8 {
+    let rc = tuple_structs(); if rc != 0 { return rc; }
     let named = conversions();
     if named != 0 { return named; }
     let rc = named_source();
@@ -198,4 +199,36 @@ fn conversions() -> u8 {
         Err(v) => match v.into_inner() { App::Missing => 0, _ => 231 },
         _ => 232,
     }
+}
+
+rift::error_struct! {
+    #[error(b"range {0}..{1}")]
+    pub struct Bounds(pub u32, pub u32);
+}
+rift::error_struct! {
+    #[error(b"missing")]
+    struct Missing;
+}
+rift::error_struct! {
+    #[error(b"bad number {0}")]
+    struct InvalidNumber(#[from] ParseIntError);
+}
+rift::error_struct! {
+    #[error(transparent)]
+    struct Forward(#[source] InvalidNumber);
+}
+
+fn tuple_structs() -> u8 {
+    let mut out = [0u8; 80];
+    let n = match rift::render(&Bounds(1, 3), &mut out) { Ok(n) => n, _ => return 238 };
+    if !crate::matches(&out, n, b"range 1..3") { return 239; }
+    let n = match rift::render(&Missing, &mut out) { Ok(n) => n, _ => return 240 };
+    if !crate::matches(&out, n, b"missing") { return 241; }
+    let e = Error::new(InvalidNumber::from(ParseIntError::Empty));
+    if e.depth() != 2 || !e.is::<ParseIntError>() { return 242; }
+    let f = Error::new(Forward(e.into_inner()));
+    if f.depth() != 2 { return 243; }
+    let n = match rift::render(&f.display(), &mut out) { Ok(n) => n, _ => return 244 };
+    if !crate::matches(&out, n, b"bad number expected an unsigned integer") { return 245; }
+    0
 }
