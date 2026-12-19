@@ -8,6 +8,8 @@ rift::error_enum! {
         Status { code: u32, retry: bool },
         #[error(b"port")]
         Port(#[from] ParseIntError),
+        #[error(b"port {0}")]
+        Invalid(#[source] ParseIntError),
         #[error(transparent)]
         Other(#[source] ParseIntError),
     }
@@ -20,6 +22,12 @@ pub fn run() -> u8 {
     let status = Failure::Status { code: 503, retry: true };
     let n = match rift::render(&status, &mut message) { Ok(n) => n, Err(_) => return 60 };
     if !crate::matches(&message, n, b"HTTP 503 retry=true") { return 61; }
+    let invalid = Error::new(Failure::Invalid(ParseIntError::Empty));
+    if invalid.depth() != 2 { return 201; }
+    let n = match rift::render(&invalid.display(), &mut message) { Ok(n) => n, Err(_) => return 202 };
+    if !crate::matches(&message, n, b"port expected an unsigned integer") { return 203; }
+    let n = match rift::render(&invalid, &mut message) { Ok(n) => n, Err(_) => return 204 };
+    if !crate::matches(&message, n, b"port expected an unsigned integer: expected an unsigned integer") { return 205; }
     let absent = Failure::Missing;
     let n = match rift::render(&absent, &mut message) { Ok(n) => n, Err(_) => return 62 };
     if !crate::matches(&message, n, b"absent") { return 63; }

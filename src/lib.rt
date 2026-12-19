@@ -25,6 +25,8 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    /// Original-width bits for non-decimal integer formats.
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::None }
     fn describe<const N: usize>(&self, out: &mut Message<N>);
 
     /// Leaf types inherit a single frame. Override both methods for wrappers.

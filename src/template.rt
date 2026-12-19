@@ -101,8 +101,10 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
             let key = match crate::arguments::Key::read(self.pattern, &mut self.cursor, &mut implicit) {
                 Ok(k) => k, Err(e) => return Err(e),
             };
-            if !args.write(&key, self.pattern, 0, &mut self.output) {
-                return Err(FormatError { offset: at, kind: FormatErrorKind::MissingArgument });
+            match args.write_checked(&key, self.pattern, 0, &mut self.output) {
+                Err(e) => return Err(e),
+                Ok(false) => return Err(FormatError { offset: at, kind: FormatErrorKind::MissingArgument }),
+                Ok(true) => {},
             }
             if self.output.full {
                 return Err(FormatError { offset: at, kind: FormatErrorKind::Capacity });

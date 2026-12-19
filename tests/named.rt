@@ -4,6 +4,8 @@ rift::error_enum! {
     enum Failure {
         #[error(b"HTTP {code}, retry={retry}, again {code}")]
         Status { code: u32, retry: bool, private_id: u64 },
+        #[error(b"HTTP {code:#06x} bits={code:08b}")]
+        Http { code: u8 },
         #[error(b"at {offset}")]
         Offset { offset: usize },
         #[error(b"{absent}")]
@@ -26,6 +28,24 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    if !matches(&Failure::Http { code: 42 }, b"HTTP 0x002a bits=00101010") { return 206; }
+    match rift::format!(32, b"{:#X} {:08x} {:#o} {:04}", -2i8, 1234u16, 123u32, -2i32) {
+        Ok(t) => if !matches(&t, b"0xFE 000004d2 0o173 -002") { return 207; },
+        Err(_) => return 208,
+    }
+    match rift::format!(40, b"{0:5x}/{1:x}", 0u8, -1i128) {
+        Ok(t) => if !matches(&t, b"    0/ffffffffffffffffffffffffffffffff") { return 209; },
+        Err(_) => return 210,
+    }
+    match rift::format!(8, b"a {:x}", true) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 2 }) => {}, _ => return 211,
+    }
+    match rift::format!(8, b"a {:18446744073709551615x}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 2 }) => {}, _ => return 212,
+    }
+    match rift::format!(8, b"a {:18446744073709551616x}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 2 }) => {}, _ => return 213,
+    }
     let status = Failure::Status { code: 503, retry: true, private_id: 72 };
     if !matches(&status, b"HTTP 503, retry=true, again 503") { return 122; }
     if !matches(&Failure::Missing { available: 0 }, b"missing format argument at byte 0") { return 123; }

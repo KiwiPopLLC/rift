@@ -54,6 +54,14 @@ macro_rules! error_frame {
     ($out:ident, $i:ident, (transparent) $cause:ident) => {
         $crate::Report::describe_at($cause, $i, $out);
     };
+    ($out:ident, $i:ident, ($pattern:literal) $cause:ident) => {
+        if $i == 0 {
+            let source = $crate::Error::new($cause);
+            $out.fields($pattern, $crate::arguments!(source.display()));
+        } else {
+            $crate::Report::describe_at($cause, $i - 1, $out);
+        }
+    };
     ($out:ident, $i:ident, ($($parts:expr),+) $($cause:ident)?) => {
         if $i == 0 {
             $($crate::Report::describe(&$parts, $out);)+

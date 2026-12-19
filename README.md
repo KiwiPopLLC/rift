@@ -178,7 +178,17 @@ insufficient capacity still leaves the caller's destination unchanged.
 The incremental `Template::argument` interface accepts only sequential
 placeholders. See the [named field tests](tests/named.rt).
 
-Format specifiers and backtrace capture remain open.
+Integer arguments support decimal width, binary, octal and hex (both
+cases), alternate prefixes and zero padding. For example, `{code:#06x}`
+renders 42 as `0x002a`. Negative non-decimal values retain their original
+bit width. A width beyond the remaining buffer reports capacity at the
+opening brace. Noninteger arguments with numeric formats, dynamic widths,
+alignment and precision are unsupported. Backtrace capture remains open.
+
+In a single-source variant, `#[error(b"port {0}")]` interpolates the
+source's first display frame. The chain still includes that source, so
+rendering the entire chain can show the cause twice, as with Rust
+thiserror and anyhow. See [source cases](tests/derive.rt).
 
 ## Recovering a typed source
 

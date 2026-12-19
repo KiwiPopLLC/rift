@@ -3,7 +3,10 @@
 use crate::{Report, Message, FormatError, FormatErrorKind};
 
 #[derive(Drop)]
-pub struct Key { start: usize, end: usize, index: usize }
+pub struct Key {
+    start: usize, end: usize, index: usize,
+    alternate: bool, zero: bool, width: usize, kind: u8,
+}
 
 fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
 
@@ -29,7 +32,7 @@ impl Key {
         if start >= M { return Err(invalid); }
         let mut end = start;
         let mut index = 0usize;
-        if bytes[start] == b'}' {
+        if bytes[start] == b'}' || bytes[start] == b':' {
             index = *implicit;
             *implicit += 1;
         } else if digit(bytes[start]) {
@@ -45,9 +48,84 @@ impl Key {
             }
             end = *cursor;
         } else { return Err(invalid); }
+        let mut alternate = false;
+        let mut zero = false;
+        let mut width = 0usize;
+        let mut kind = 0u8;
+        if *cursor < M && bytes[*cursor] == b':' {
+            *cursor += 1;
+            if *cursor < M && bytes[*cursor] == b'#' {
+                alternate = true;
+                *cursor += 1;
+            }
+            zero = *cursor < M && bytes[*cursor] == b'0';
+            while *cursor < M && digit(bytes[*cursor]) {
+                let next = (bytes[*cursor] - b'0') as usize;
+                if !fits(width, next) { return Err(invalid); }
+                width = width * 10 + next;
+                *cursor += 1;
+            }
+            if *cursor < M && bytes[*cursor] != b'}' {
+                kind = bytes[*cursor];
+                if kind != b'x' && kind != b'X' && kind != b'o' && kind != b'b' {
+                    return Err(invalid);
+                }
+                *cursor += 1;
+            }
+        }
         if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
         *cursor += 1;
-        Ok(Key { start, end, index })
+        Ok(Key { start, end, index, alternate, zero, width, kind })
+    }
+
+    fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
+        if self.kind == 0 && self.width == 0 && !self.zero && !self.alternate {
+            value.describe(out);
+            return Ok(true);
+        }
+        let mut bits = match value.integer_bits() {
+            core::Option::Some(bits) => bits,
+            core::Option::None => return Err(FormatError {
+                kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1,
+            }),
+        };
+        let start = out.len;
+        if self.width > N - start { out.full = true; return Ok(true); }
+        let mut prefix = 0usize;
+        if self.kind == 0 {
+            value.describe(out);
+            if out.len > start && out.bytes[start] == b'-' { prefix = 1; }
+        } else {
+            let radix = if self.kind == b'b' { 2u128 } else if self.kind == b'o' { 8u128 } else { 16u128 };
+            if self.alternate {
+                out.byte(b'0');
+                out.byte(if self.kind == b'X' { b'x' } else { self.kind });
+                prefix = 2;
+            }
+            let mut digits = [0u8; 128];
+            let mut count = 0usize;
+            loop {
+                let d = (bits % radix) as usize;
+                digits[count] = if self.kind == b'X' { b"0123456789ABCDEF"[d] } else { b"0123456789abcdef"[d] };
+                count += 1;
+                bits = bits / radix;
+                if bits == 0 { break; }
+            }
+            while count > 0 { count -= 1; out.byte(digits[count]); }
+        }
+        // Shift digits in-place, keeping the sign or radix before zero fill.
+        if !out.full && out.len - start < self.width {
+            let pad = self.width - (out.len - start);
+            let at = if self.zero { start + prefix } else { start };
+            let mut i = out.len;
+            while i > at { i -= 1; out.bytes[i + pad] = out.bytes[i]; }
+            while i < at + pad {
+                out.bytes[i] = if self.zero { b'0' } else { b' ' };
+                i += 1;
+            }
+            out.len += pad;
+        }
+        Ok(true)
     }
 
     fn matches<const M: usize>(&self, bytes: &[u8; M], index: usize, name: &'static str) -> bool {
@@ -66,6 +144,11 @@ pub trait Arguments: Drop {
     fn write<const M: usize, const N: usize>(
         &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
     ) -> bool;
+    fn write_checked<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> Result<bool, FormatError> {
+        Ok(self.write(key, pattern, index, out))
+    }
     fn all_used(&self) -> bool;
 }
 
@@ -100,12 +183,17 @@ impl<'a, T: Report, A: Arguments> Arguments for Argument<'a, T, A> {
     fn write<const M: usize, const N: usize>(
         &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
     ) -> bool {
+        match self.write_checked(key, pattern, index, out) { Ok(b) => b, Err(_) => false }
+    }
+
+    fn write_checked<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> Result<bool, FormatError> {
         if key.matches(pattern, index, self.name) {
             self.used = true;
-            self.value.describe(out);
-            return true;
+            return key.emit(self.value, out);
         }
-        self.rest.write(key, pattern, index + 1, out)
+        self.rest.write_checked(key, pattern, index + 1, out)
     }
 
     fn all_used(&self) -> bool { self.used && self.rest.all_used() }
