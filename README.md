@@ -4,6 +4,8 @@ Rift attaches typed error context to a [Rattle](https://github.com/anthropics/ra
 `Result`. A field label borrows its byte array, and the wrapper owns the
 original cause. Callers can render an explanation and still match the cause.
 
+[anyhow and thiserror compatibility and remaining differences](PARITY.md)
+
 ```rattle
 use rift::{field, parse_u32, render, ParseIntError};
 
