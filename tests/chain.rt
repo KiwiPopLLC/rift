@@ -25,6 +25,9 @@ fn expensive(n: &mut u32) -> &'static [u8; 4] {
 
 #[derive(Drop)]
 struct Status { code: usize }
+impl Status {
+    fn code(&self) -> usize { self.code }
+}
 impl Report for Status {
     rift::leaf_frame!();
     fn describe<const N: usize>(&self, output: &mut Message<N>) {
@@ -219,7 +222,41 @@ fn operands(which: u8, n: &mut u32) -> Result<(), Error<rift::Condition>> {
     Ok(())
 }
 
+fn compound(which: u8, n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    let actual = 3u32;
+    let s = offline();
+    match which {
+        0 => rift::ensure!(s.code() == 200,),
+        1 => rift::ensure!(inc(n) + 2 * inc(n) == actual),
+        2 => rift::ensure!(actual == 1 && inc(n) > 0),
+        3 => rift::ensure!(actual == 3 || inc(n) == 0),
+        _ => rift::ensure!((actual + 1) * 2 == 8),
+    }
+    Ok(())
+}
+
 fn detailed() -> u8 {
+    if !equal(&rift::format_err!(b"status {}", 503usize), b"status 503") { return 121; }
+    if !equal(&rift::format_err!("offline"), b"offline") { return 122; }
+    match rift::format_err!(42u32).downcast::<u32>() {
+        Ok(42) => {}, _ => return 123,
+    }
+    let mut count = 0u32;
+    match compound(0, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `s.code() == 200` (503 vs 200)") { return 124; },
+        _ => return 125,
+    }
+    match compound(1, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `inc(n) + 2 * inc(n) == actual` (5 vs 3)") { return 126; },
+        _ => return 127,
+    }
+    match compound(2, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `actual == 1 && inc(n) > 0`") { return 128; },
+        _ => return 129,
+    }
+    if let Err(_) = compound(3, &mut count) { return 130; }
+    if let Err(_) = compound(4, &mut count) { return 131; }
+    if count != 2 { return 132; }
     let mut n = 0u32;
     match operands(0, &mut n) {
         Err(e) => if !equal(&e, b"Condition failed: `inc(n) == inc(n)` (1 vs 2)") { return 101; },

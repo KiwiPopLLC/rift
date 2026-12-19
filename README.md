@@ -297,9 +297,21 @@ the same transparent and named wrapper cases as Rust's thiserror.
 
 `render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
 
-Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Simple comparisons evaluate both operands once and include their values when the detail fits 96 bytes. This requires a shared operand type implementing `Report`. Both sides recognize identifiers, calls, field access, indexing, unary minus, negation, dereferencing and simple arithmetic with an identifier on the left. Parenthesize compound right operands to preserve their grouping. Other conditions retain expression-only diagnostics and short-circuit evaluation.
+Message-free `ensure!(condition)` returns `Error<Condition>` with the
+condition text. Comparisons such as `ensure!(reply.code() == 200)` and
+`ensure!(a + b * 2 <= limit)` evaluate each operand once, in order. The
+diagnostic includes both values if the detail fits 96 bytes. This requires
+a shared operand type implementing `Report`. The macro scans top-level
+tokens and leaves parenthesized groups intact. Logical operators, control
+flow, explicit generic calls and top-level `|` fall back to expression-only
+diagnostics. Logical conditions preserve short-circuit evaluation.
+Rift uses its bootstrap compiler’s expression spelling and `Report`
+rendering, which can differ from Rust’s `stringify!` and `Debug`.
 
 ### Passing a typed cause to a macro
+
+`rift::format_err!` is an alias for `rift::anyhow!`. It supports the same
+typed causes, single messages and 256-byte formatted messages.
 
 Single-expression `anyhow!` and `bail!` accept borrowed byte messages,
 owned messages, existing Rift errors, and causes declared with Rift's
