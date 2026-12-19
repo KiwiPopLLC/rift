@@ -309,8 +309,8 @@ For a custom cause implementing `Report`, use
 The resulting `Error<E>` retains its concrete cause type. Downcasts
 remain restricted to declared source paths.
 
-A named variant in `error_enum!` can use one field named `source` or
-mark one differently named field with `#[source]`. For example,
+A field named `source` supplies the cause by default. An explicit
+`#[source]` takes precedence in either declaration order. For example,
 `Request { id: u32, source: ParseIntError }` adds the parse error to
 the chain even when the label only mentions the ID. Including
 `{source}` in the template renders the first source frame in that
@@ -352,7 +352,17 @@ formatting rules as an enum variant. A single named `#[from]` field
 generates FromError, supports ResultExt::convert and registers a typed
 downcast. Additional fields on such a conversion are rejected. Use
 `#[source]` instead when the caller must supply other fields.
-Transparent wrappers forward the inner frames without adding a label.
+For optional causes, use `Option<E>`. A missing cause leaves just the
+outer label. A conversion into a sole `#[from] Option<E>` field wraps
+the supplied `E` in `Some`. A failed owned downcast preserves the
+original error, including an empty field.
+
+A single-field `#[error(transparent)]` wrapper forwards the inner frames
+without adding a label or requiring a source annotation. An enum-wide
+`#[error(b"failure {0}_{1}")]` supplies a default message for variants
+that omit their own attribute. Individual variants can override it
+with a message or `#[error(transparent)]`.
+See [optional causes and wrappers](tests/optional.rt).
 [The conversion tests](tests/derive.rt) check nested rendering, mutable
 access and recovery of the original error on a failed downcast.
 
@@ -362,8 +372,9 @@ access and recovery of the original error on a failed downcast.
 For example, `#[error(b"unexpected {0:#x}")] Code(u32)` formats a code
 in hexadecimal. Numbered placeholders can reorder fields and use the
 same format options as `rift::format!`. Plain tuple fields do not add
-causes. Keep `#[source]` and `#[from]` on single-source variants, or
-use named fields to combine a source with context.
+causes. Mark one field in any position with `#[source]` to combine a
+cause with other data. A conversion with `#[from]` requires a single
+field.
 
 `error_struct!` supports unit and tuple errors as well as named fields.
 Use `#[error(b"missing")] struct Missing;` for a unit error or

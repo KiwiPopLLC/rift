@@ -1,0 +1,145 @@
+use core::Option::{self, None, Some};
+use rift::{Error, FromError, Report, ResultExt};
+
+rift::error_struct! {
+    #[error(b"cause {0}")]
+    struct Cause(u32);
+}
+rift::error_struct! {
+    #[error(b"named")]
+    struct Named { #[from] source: Option<Cause> }
+}
+rift::error_struct! {
+    #[error(b"tuple")]
+    struct Tuple(#[from] core::Option<Cause>);
+}
+rift::error_struct! {
+    #[error(b"explicit {source} {id}")]
+    struct Explicit { source: u32, id: u8, #[source] inner: Option<Cause> }
+}
+rift::error_enum! {
+    enum Problem {
+        #[error(b"named variant")]
+        Named { #[from] reason: Option<Cause> },
+        #[error(b"explicit {source}")]
+        Explicit { #[source] error: Option<Named>, source: u32 },
+        #[error(b"implicit {id}")]
+        Implicit { source: Option<Cause>, id: u8 },
+        #[error(b"other")]
+        Other,
+    }
+}
+rift::error_enum! {
+    enum Failure {
+        #[error(b"tuple variant")]
+        Tuple(#[from] Option<Cause>),
+        #[error(b"read")]
+        Read(#[source] core::Option<Named>),
+    }
+}
+
+fn check<E: Report, const N: usize>(error: &E, expected: &[u8; N], count: usize) -> bool {
+    if error.depth() != count { return false; }
+    let mut buf = [0u8; 128];
+    match rift::render(error, &mut buf) { Ok(n) => crate::matches(&buf, n, expected), _ => false }
+}
+
+pub fn run() -> u8 {
+    let rc = wrappers(); if rc != 0 { return rc; }
+    let source: Result<u8, Cause> = Err(Cause(7));
+    let named: Result<u8, Named> = source.convert();
+    let mut error = match named { Err(v) => Error::new(v), _ => return 1 };
+    if !check(&error, b"named: cause 7", 2) { return 2; }
+    match error.source() {
+        Some(frame) => if !frame.is::<Cause>() || frame.is::<Option<Cause>>() { return 3; },
+        _ => return 4,
+    }
+    match error.downcast_mut::<Cause>() { Ok(v) => v.0 = 8, _ => return 5 }
+    match error.downcast::<Cause>() { Ok(Cause(8)) => {}, _ => return 6 }
+    let empty = Error::new(Named { source: None });
+    if !check(&empty, b"named", 1) || empty.is::<Cause>() { return 7; }
+    if let Some(_) = empty.source() { return 8; }
+    match empty.downcast::<Cause>() {
+        Err(v) => if !check(&v, b"named", 1) { return 9; }, _ => return 10,
+    }
+    let tuple = Tuple::from(Cause(11));
+    if !check(&tuple, b"tuple: cause 11", 2) || !check(&Tuple(None), b"tuple", 1) { return 11; }
+    let named = Problem::from(Cause(12));
+    if !check(&named, b"named variant: cause 12", 2) { return 12; }
+    let mut wrapped = Error::new(named).context(42u32);
+    if !wrapped.is::<Cause>() || !wrapped.is::<Problem>() { return 13; }
+    match wrapped.downcast_mut::<Cause>() { Ok(c) => c.0 = 55, _ => return 14 }
+    match wrapped.downcast::<Cause>() { Ok(Cause(55)) => {}, _ => return 15 }
+    let absent = Error::new(Problem::Named { reason: None }).context(99u32);
+    match absent.downcast::<Cause>() {
+        Err(e) => if !check(&e, b"99: named variant", 2) { return 16; }, _ => return 17,
+    }
+    let other = Error::new(Problem::Other);
+    if other.is::<Cause>() { return 18; }
+    let nested = Error::new(Problem::Explicit { error: Some(Named::from(Cause(3))), source: 4 });
+    if !check(&nested, b"explicit 4: named: cause 3", 3) { return 19; }
+    let frame = match nested.source() { Some(v) => v, _ => return 20 };
+    if !frame.is::<Named>() { return 21; }
+    match frame.source() { Some(v) => if !v.is::<Cause>() { return 22; }, _ => return 23 }
+    let explicit = Explicit { source: 9, id: 2, inner: None };
+    if !check(&explicit, b"explicit 9 2", 1) { return 24; }
+    let implicit = Problem::Implicit { source: Some(Cause(5)), id: 8 };
+    if !check(&implicit, b"implicit 8: cause 5", 2) { return 25; }
+    let failure = Error::new(Failure::from(Cause(17)));
+    if !check(&failure, b"tuple variant: cause 17", 2) { return 26; }
+    match failure.downcast_ref::<Cause>() { Ok(v) => if v.0 != 17 { return 27; }, _ => return 28 }
+    if !check(&Failure::Read(None), b"read", 1) { return 29; }
+    if !check(&Failure::Read(Some(Named { source: None })), b"read: named", 2) { return 30; }
+    0
+}
+
+rift::error_struct! {
+    #[error(transparent)]
+    struct Outer(Named);
+}
+rift::error_struct! {
+    #[error(transparent)]
+    struct Forward { inner: Outer }
+}
+rift::error_struct! {
+    #[error(b"failed {0} on {2}")]
+    struct Failed(u32, #[source] Option<Named>, bool);
+}
+rift::error_enum! {
+    #[error(b"failure {0}_{1}")]
+    enum Shared {
+        Pair(i32, i32),
+        More(u8, u8, #[source] Cause),
+        #[error(transparent)]
+        Outer(Named),
+        #[error(transparent)]
+        Wrapped { error: Named },
+        #[error(b"invalid {1}: {0}")]
+        Bad(#[source] Named, u8),
+        #[error(b"gone")]
+        Missing,
+    }
+}
+
+fn wrappers() -> u8 {
+    if !check(&Shared::Pair(-1, 2), b"failure -1_2", 1) { return 31; }
+    if !check(&Shared::Missing, b"gone", 1) { return 32; }
+    let more = Error::new(Shared::More(3, 4, Cause(9)));
+    if !check(&more, b"failure 3_4: cause 9", 2) { return 33; }
+    match more.source() { Some(s) => if !s.is::<Cause>() { return 34; }, _ => return 35 }
+    let bad = Error::new(Shared::Bad(Named::from(Cause(1)), 2));
+    if !check(&bad, b"invalid 2: named: named: cause 1", 3) { return 36; }
+    if !check(&Failed(5, None, false), b"failed 5 on false", 1) { return 37; }
+    let failed = Error::new(Failed(6, Some(Named::from(Cause(7))), true));
+    if !check(&failed, b"failed 6 on true: named: cause 7", 3) { return 38; }
+    match failed.source() { Some(s) => if !s.is::<Named>() { return 39; }, _ => return 40 }
+    let error = Error::new(Forward { inner: Outer(Named::from(Cause(8))) });
+    if !check(&error, b"named: cause 8", 2) { return 41; }
+    match error.source() { Some(s) => if !s.is::<Cause>() { return 42; }, _ => return 43 }
+    let wrapped = Error::new(Shared::Wrapped { error: Named::from(Cause(9)) });
+    if !check(&wrapped, b"named: cause 9", 2) { return 44; }
+    match wrapped.source() { Some(s) => if !s.is::<Cause>() { return 45; }, _ => return 46 }
+    let empty = Error::new(Shared::Outer(Named { source: None }));
+    if !check(&empty, b"named", 1) { return 47; }
+    match empty.source() { None => 0, _ => 48 }
+}

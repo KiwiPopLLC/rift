@@ -1,3 +1,4 @@
+mod optional;
 mod boxed;
 mod named;
 mod recovery;
@@ -17,6 +18,7 @@ fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expecte
 }
 
 fn main() -> u8 {
+    let opt = optional::run(); if opt != 0 { return opt; }
     let code = boxed::run();
     if code != 0 { return code; }
     let mut wide = [0u8; 40];
