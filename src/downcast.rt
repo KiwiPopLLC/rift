@@ -119,3 +119,9 @@ impl<const N: usize> Downcast<crate::Owned<N>> for crate::Owned<N> {
 }
 
 crate::downcast!(crate::Condition);
+
+impl<'a> Downcast<&'a str> for &'a str {
+    fn get_ref(&self) -> Result<&Self, Mismatch> { Ok(self) }
+    fn get_mut(&mut self) -> Result<&mut Self, Mismatch> { Ok(self) }
+    fn take(self) -> Result<Self, Self> { Ok(self) }
+}

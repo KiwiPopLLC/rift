@@ -299,3 +299,32 @@ pub(crate) fn debug_tree<E: Report, const N: usize>(error: &E, out: &mut Message
         out.byte(125);
     }
 }
+
+impl<'a> Report for &'a str {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        self.describe_precision(out, self.len(), false);
+    }
+
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        let mut i = 0usize;
+        let mut scalars = 0usize;
+        while i < self.len() {
+            let b = self.as_bytes()[i];
+            if b & 192 != 128 {
+                if scalars == limit { break; }
+                scalars += 1;
+            }
+            out.byte(b);
+            i += 1;
+        }
+    }
+
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, _alternate: bool) {
+        quoted_frame(self, 0, out);
+    }
+}
+
+impl<'a> RootCause for &'a str {
+    type Root = &'a str;
+    fn root_cause(&self) -> &Self::Root { self }
+}

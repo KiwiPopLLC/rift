@@ -356,3 +356,16 @@ including mutation via `downcast_mut`. Borrowed text is stored in
 `Text` and can be recovered as `&[u8; M]` with its original length.
 An owned formatted message can be recovered as `Owned<N>` with its
 original capacity. Downcasts still require a registered target type.
+
+Native `&str` now works in `Error::msg`, single-expression `anyhow!` and
+`bail!`, and as a formatting argument. Format patterns remain byte arrays.
+Display precision counts Unicode scalars. Debug strings escape ASCII
+controls, quotes and backslashes. Unicode printability tables are omitted.
+
+`Error::context` and `Result::context` use `ContextLabel` to accept
+`&str` and `Owned<N>` while keeping the existing `Field` return type
+for byte labels. Code that specified the byte length via turbofish
+should let the label type be inferred. Typed downcasts follow the cause,
+including a borrowed string cause. Read an owned wrapper's label via
+`as_ref().context`. Unlike anyhow, a label of the same type does not
+shadow the cause during a downcast.

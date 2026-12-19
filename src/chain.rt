@@ -20,9 +20,31 @@ impl<E> Error<E> {
     pub fn as_mut(&mut self) -> &mut E { &mut self.inner }
     pub fn into_inner(self) -> E { self.inner }
 
-    pub fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Error<Field<'a, E, M>> {
-        Error::new(Field { name: label, cause: self.inner })
+    pub fn context<C: ContextLabel<E>>(self, label: C) -> Error<C::Wrapped> {
+        Error::new(label.wrap(self.inner))
     }
+}
+
+/// Keep byte-array context source-compatible with Field while allowing
+/// borrowed strings and typed labels to preserve their own representation.
+pub trait ContextLabel<E>: Drop {
+    type Wrapped;
+    fn wrap(self, cause: E) -> Self::Wrapped;
+}
+
+impl<'a, E, const M: usize> ContextLabel<E> for &'a [u8; M] {
+    type Wrapped = Field<'a, E, M>;
+    fn wrap(self, cause: E) -> Self::Wrapped { Field { name: self, cause } }
+}
+
+impl<'a, E> ContextLabel<E> for &'a str {
+    type Wrapped = ContextError<&'a str, E>;
+    fn wrap(self, cause: E) -> Self::Wrapped { ContextError { context: self, cause } }
+}
+
+impl<E, const N: usize> ContextLabel<E> for crate::Owned<N> {
+    type Wrapped = ContextError<crate::Owned<N>, E>;
+    fn wrap(self, cause: E) -> Self::Wrapped { ContextError { context: self, cause } }
 }
 
 impl<E: RootCause> Error<E> {
@@ -87,7 +109,7 @@ pub fn anyhow<'a, const M: usize>(bytes: &'a [u8; M]) -> Error<Text<'a, M>> {
 /// Lazy context is evaluated only on failure.
 pub trait Context<T, E> {
     fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<ContextError<C, E>>>;
-    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>>;
+    fn context<C: ContextLabel<E>>(self, label: C) -> Result<T, Error<C::Wrapped>>;
 }
 
 impl<T, E> Context<T, E> for Result<T, E> {
@@ -98,7 +120,7 @@ impl<T, E> Context<T, E> for Result<T, E> {
         }
     }
 
-    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>> {
+    fn context<C: ContextLabel<E>>(self, label: C) -> Result<T, Error<C::Wrapped>> {
         match self {
             Ok(value) => Ok(value),
             Err(source) => Err(Error::new(source).context(label)),
@@ -339,3 +361,8 @@ scalar_message!(u32);
 scalar_message!(u64);
 scalar_message!(u128);
 scalar_message!(usize);
+
+impl<'a> IntoError for &'a str {
+    type Cause = &'a str;
+    fn into_error(self) -> Error<Self::Cause> { Error::new(self) }
+}

@@ -9,6 +9,7 @@ fn checked(n: u32) -> Result<u32, Error<Formatted>> {
 fn tick(n: &mut usize) -> usize { *n += 1; *n }
 
 pub fn run() -> u8 {
+    let code = strings(); if code != 0 { return code; }
     let msg = match rift::format!(48, b"{{{}}} = {}, active={}", b"value", -12i32, true) {
         Ok(m) => m, Err(_) => return 81,
     };
@@ -50,5 +51,25 @@ pub fn run() -> u8 {
         Formatted::Invalid(FormatError { offset: 4, kind: FormatErrorKind::InvalidPlaceholder }) => {},
         _ => return 103,
     }
+    0
+}
+
+fn strings() -> u8 {
+    use rift::Context;
+    match parse_u32(b"8").context("parse") { Ok(8) => {}, _ => return 189 }
+    match parse_u32(b"?").context("parse") {
+        Err(e) => if !e.is::<ParseIntError>() { return 190; }, _ => return 191,
+    }
+    let s = "a\n\t\"\\\0\x7fé";
+    let msg = match rift::format!(64, b"{:?}|{:*^6.2}", s, "éøx") { Ok(m) => m, _ => return 181 };
+    if !super::matches(msg.bytes(), msg.len(),
+        b"\"a\\n\\t\\\"\\\\\\0\\u{7f}\xc3\xa9\"|**\xc3\xa9\xc3\xb8**") { return 182; }
+    if let Ok(_) = rift::format!(4, b"{:?}", "\n\t") { return 183; }
+    let mut error = rift::anyhow!("disk").context("read");
+    let rendered = match rift::format!(32, b"{:#}", &error) { Ok(m) => m, _ => return 184 };
+    if !super::matches(rendered.bytes(), rendered.len(), b"read: disk") { return 185; }
+    match error.downcast_mut::<&str>() { Ok(v) => *v = "network", _ => return 186 }
+    let cause = match error.downcast::<&str>() { Ok(s) => s, _ => return 187 };
+    if cause.len() != 7 || cause.as_bytes()[0] != b'n' { return 188; }
     0
 }
