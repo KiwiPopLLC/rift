@@ -143,7 +143,7 @@ pub fn parse_u32<const N: usize>(input: &[u8; N]) -> Result<u32, ParseIntError> 
 pub mod derive;
 pub use derive::{FromError, ResultExt};
 pub mod format;
-pub use format::{Owned, render_pretty};
+pub use format::{Owned, render_pretty, render_debug};
 pub mod arguments;
 pub mod template;
 pub use template::{Formatted, FormatError, FormatErrorKind};

@@ -244,3 +244,5 @@ local fixtures only.
 Integer reports cover signed and unsigned 128-bit values. A 40-byte buffer fits the smallest signed value including its minus sign.
 
 Cloning `Chain` copies the current traversal position without copying the errors. `nth` and `nth_back` consume skipped frames and the returned frame. An out-of-range index exhausts that iterator.
+
+`render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.

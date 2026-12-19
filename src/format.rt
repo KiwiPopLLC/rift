@@ -170,3 +170,42 @@ impl Report for i128 {
         }
     }
 }
+
+/// Match anyhow's Debug cause layout without capturing a backtrace.
+pub fn render_debug<E: Report, const N: usize>(
+    error: &E, output: &mut [u8; N]
+) -> Result<usize, TooSmall> {
+    let mut out = Message::<N>::new();
+    let depth = error.depth();
+    if depth > 0 { error.describe_at(0, &mut out); }
+    if depth > 1 { out.text(b"\n\nCaused by:"); }
+    let mut i = 1usize;
+    while i < depth {
+        let mut line = Message::<N>::new();
+        error.describe_at(i, &mut line);
+        if line.full { return Err(TooSmall {}); }
+        out.byte(10);
+        if depth == 2 {
+            out.text(b"    ");
+        } else {
+            let mut threshold = 10000usize;
+            while threshold > 1 && threshold > i - 1 {
+                out.byte(32);
+                threshold /= 10;
+            }
+            out.decimal(i - 1);
+            out.text(b": ");
+        }
+        let mut j = 0usize;
+        while j < line.len {
+            out.byte(line.bytes[j]);
+            if line.bytes[j] == 10 {
+                if depth == 2 { out.text(b"    "); } else { out.text(b"       "); }
+            }
+            j += 1;
+        }
+        if out.full { return Err(TooSmall {}); }
+        i += 1;
+    }
+    out.copy_to(output)
+}
