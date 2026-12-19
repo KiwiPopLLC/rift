@@ -90,7 +90,7 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
         Ok(at)
     }
 
-    pub fn render<A: crate::arguments::Arguments>(
+    pub fn render<A: crate::arguments::Arguments + Drop>(
         mut self, mut args: A, strict: bool
     ) -> Result<Owned<N>, FormatError> {
         if let Err(e) = self.status { return Err(e); }
@@ -147,7 +147,7 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
 impl<const N: usize> Message<N> {
     /// Unused fields are valid in error declarations. Propagate a short
     /// buffer to the caller and describe malformed templates as errors.
-    pub fn fields<const M: usize, A: crate::arguments::Arguments>(&mut self, pattern: &[u8; M], args: A) {
+    pub fn fields<const M: usize, A: crate::arguments::Arguments + Drop>(&mut self, pattern: &[u8; M], args: A) {
         let template = Template::new(pattern, Message::<N>::new());
         match template.render(args, false) {
             Ok(message) => message.describe(self),

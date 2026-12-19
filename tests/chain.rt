@@ -23,6 +23,7 @@ fn expensive(n: &mut u32) -> &'static [u8; 4] {
     b"test"
 }
 
+#[derive(Drop)]
 struct Status { code: usize }
 impl Report for Status {
     fn describe<const N: usize>(&self, output: &mut Message<N>) {

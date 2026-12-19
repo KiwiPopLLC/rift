@@ -1,4 +1,4 @@
-// Minimal language items for standalone, in-memory Stage 0 tests.
+// Minimal language items for standalone tests.
 #[lang = "prelude"]
 pub mod prelude {
     pub use crate::{Drop, Result};
@@ -18,25 +18,19 @@ pub trait Copy {}
 #[lang = "unpin"]
 pub trait Unpin {}
 
-impl Drop for u8 { fn drop(&mut self) {} }
-impl Drop for u16 { fn drop(&mut self) {} }
-impl Drop for u32 { fn drop(&mut self) {} }
-impl Drop for u64 { fn drop(&mut self) {} }
-impl Drop for usize { fn drop(&mut self) {} }
-impl Drop for isize { fn drop(&mut self) {} }
-impl Drop for bool { fn drop(&mut self) {} }
-impl<'a, T> Drop for &'a T { fn drop(&mut self) {} }
-impl<'a, T> Drop for &'a mut T { fn drop(&mut self) {} }
-
 // Only needed by derived code that reads field and variant names.
 #[macro_export]
 macro_rules! stringify {
     ($field:ident) => { builtin # stringify };
 }
+#[lang = "non_null"]
+pub struct NonNull<T>;
+impl<T> Copy for NonNull<T> {}
+
 #[lang = "ref_slice"]
 #[derive(Copy)]
 pub struct RefSlice<'a, T> {
-    data: *const T,
+    data: NonNull<T>,
     len: usize,
 }
 #[lang = "ref_str"]
