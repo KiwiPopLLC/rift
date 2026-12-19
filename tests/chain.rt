@@ -57,6 +57,12 @@ pub fn check_chain() -> u8 {
     let mut stack = error.chain();
     if stack.len() != 3 { return 24; }
     let top = match stack.next() { Ok(s) => s, Err(_) => return 25 };
+    let mut copy = stack.clone();
+    match copy.nth_back(1) { Ok(f) => if !equal(&f, b"port") { return 208; }, _ => return 209 }
+    if !copy.is_empty() { return 210; }
+    let mut all = error.chain();
+    if let Ok(_) = all.nth(3) { return 211; }
+    if !all.is_empty() { return 212; }
     let root = match stack.next_back() { Ok(s) => s, Err(_) => return 26 };
     let middle = match stack.next() { Ok(s) => s, Err(_) => return 27 };
     if !equal(&top, b"server") || !equal(&middle, b"port")

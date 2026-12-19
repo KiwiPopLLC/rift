@@ -130,6 +130,22 @@ impl<'a, E> Chain<'a, E> {
     pub fn len(&self) -> usize { self.back - self.front }
     pub fn is_empty(&self) -> bool { self.front == self.back }
 
+    pub fn clone(&self) -> Chain<'a, E> {
+        Chain { source: self.source, front: self.front, back: self.back }
+    }
+
+    pub fn nth(&mut self, n: usize) -> Result<Frame<'a, E>, End> {
+        if n >= self.len() { self.front = self.back; return Err(End {}); }
+        self.front += n;
+        self.next()
+    }
+
+    pub fn nth_back(&mut self, n: usize) -> Result<Frame<'a, E>, End> {
+        if n >= self.len() { self.back = self.front; return Err(End {}); }
+        self.back -= n;
+        self.next_back()
+    }
+
     pub fn next(&mut self) -> Result<Frame<'a, E>, End> {
         if self.front == self.back { return Err(End {}); }
         let index = self.front;
