@@ -98,7 +98,7 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
         loop {
             let at = match self.scan() { Ok(i) => i, Err(e) => return Err(e) };
             if at == M { break; }
-            let key = match crate::arguments::Key::read(self.pattern, &mut self.cursor, &mut implicit) {
+            let key = match crate::arguments::Key::read(self.pattern, &mut self.cursor, &mut implicit, &mut args) {
                 Ok(k) => k, Err(e) => return Err(e),
             };
             match args.write_checked(&key, self.pattern, 0, &mut self.output) {

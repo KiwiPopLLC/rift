@@ -27,6 +27,7 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn format_count(&self) -> core::Option<usize> { E::format_count(*self) }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
         E::describe_precision(*self, out, limit, alternate);
     }
@@ -86,7 +87,11 @@ unsigned!(u8);
 unsigned!(u16);
 unsigned!(u32);
 unsigned!(u64);
-unsigned!(usize);
+impl Report for usize {
+    fn format_count(&self) -> core::Option<usize> { core::Option::Some(*self) }
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
+}
 
 use crate::{TooSmall, RootCause};
 

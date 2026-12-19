@@ -25,6 +25,9 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    /// Dynamic formatting counts use usize arguments.
+    fn format_count(&self) -> core::Option<usize> { core::Option::None }
+
     /// Text-like values can implement scalar precision before buffer checks.
     /// Custom display implementations decide whether to honor precision.
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {

@@ -28,6 +28,28 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    match rift::format!(15, b"{value:\xf0\x9f\x8d\x8b^width$.precision$}", value = b"\xc3\xa9abc", width = 5usize, precision = 2usize) {
+        Ok(t) => if !matches(&t, b"\xf0\x9f\x8d\x8b\xc3\xa9a\xf0\x9f\x8d\x8b\xf0\x9f\x8d\x8b") { return 233; },
+        _ => return 234,
+    }
+    match rift::format!(32, b"{:.*}|{}|{3:04$}", 2usize, b"ab\xc3\xa7", b"ok", 42u32, 5usize) {
+        Ok(t) => if !matches(&t, b"ab|ok|00042") { return 235; }, _ => return 236,
+    }
+    match rift::format!(32, b"{1:0$}|{1:.*}|{}", 4usize, b"abcdef") {
+        Ok(t) => if !matches(&t, b"abcdef|abcd|abcdef") { return 237; }, _ => return 238,
+    }
+    match rift::format!(4, b"!{:\xc3\xa9>3}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 239,
+    }
+    match rift::format!(8, b"{:\xed\xa0\x80>2}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 0 }) => {}, _ => return 240,
+    }
+    match rift::format!(8, b"!{0:1$}", 1u8, 2u32) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 241,
+    }
+    match rift::format!(8, b"!{value:width$}", value = 1u8) {
+        Err(FormatError { kind: FormatErrorKind::MissingArgument, offset: 1 }) => {}, _ => return 242,
+    }
     let text = b"\xc3\xa9\xf0\x9f\x8d\x8bx";
     match rift::format!(48, b"{:.2}|{:*^5.2}|{:.0}|{:.2}|{:.2}|{:.2x}", text, text, b"abc", true, 12345u32, 74565u32) {
         Ok(t) => if !matches(&t, b"\xc3\xa9\xf0\x9f\x8d\x8b|*\xc3\xa9\xf0\x9f\x8d\x8b**||tr|12345|12345") { return 227; },

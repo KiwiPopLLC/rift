@@ -183,11 +183,14 @@ cases), alternate prefixes and zero padding. For example, `{code:#06x}`
 renders 42 as `0x002a`. Negative non-decimal values retain their original
 bit width. A width beyond the remaining buffer reports capacity at the
 opening brace. Display placeholders accept left, right and center alignment
-with ASCII fill. Width counts Unicode scalar values for UTF-8 text, while
+with a single UTF-8 scalar as fill. Width counts Unicode scalar values for UTF-8 text, while
 the output buffer counts bytes. For example, `{:*^8}` renders -42 as
 `**-42***`. Numeric `+` and zero padding keep the sign before the radix
-prefix, so `{:+#08x}` renders 42 as `+0x0002a`. Noninteger radix formats,
-dynamic widths and padded debug output are unsupported.
+prefix, so `{:+#08x}` renders 42 as `+0x0002a`. Dynamic width and precision
+accept `usize` arguments such as `{value:width$.precision$}` or `{0:1$}`.
+In `{:.*}` the precision consumes the next implicit argument before the
+value. Missing counts and invalid types report errors at the opening brace.
+Noninteger radix formats and padded debug output are unsupported.
 
 Literal display precision such as `{:.2}` keeps at most two Unicode scalar
 values in UTF-8 text or a boolean spelling. Truncation happens before
