@@ -48,6 +48,12 @@ pub trait Report {
 
     /// Leaf types inherit a single frame. Override both methods for wrappers.
     fn depth(&self) -> usize { 1 }
+
+    /// Typed lookup is opt-in so borrowed reports remain usable.
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        Err(Mismatch {})
+    }
+
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { self.describe(out); }
     }
@@ -60,6 +66,10 @@ impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
         self.cause.describe(out);
     }
     fn depth(&self) -> usize { 1 + self.cause.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        if index == 0 { return Err(Mismatch {}); }
+        self.cause.frame_ref::<T>(index - 1)
+    }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { out.text(self.name); }
         else { self.cause.describe_at(index - 1, out); }
@@ -132,6 +142,7 @@ impl RootCause for ParseIntError {
 }
 
 impl Report for ParseIntError {
+    crate::leaf_frame!();
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         match self {
             ParseIntError::Empty => out.text(b"expected an unsigned integer"),

@@ -69,12 +69,20 @@ impl<'a, E, const M: usize> Field<'a, E, M> {
 impl<E: Report> Report for Error<E> {
     fn describe<const N: usize>(&self, out: &mut Message<N>) { self.inner.describe(out); }
     fn depth(&self) -> usize { self.inner.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        self.inner.frame_ref::<T>(index)
+    }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         self.inner.describe_at(index, out);
     }
 }
 
 impl<E: Report> Error<E> {
+    pub fn source(&self) -> core::Option<Frame<'_, E>> {
+        if self.inner.depth() < 2 { return core::Option::None; }
+        core::Option::Some(Frame { source: &self.inner, index: 1 })
+    }
+
     pub fn chain(&self) -> Chain<'_, E> { chain(&self.inner) }
 
     pub fn display(&self) -> Frame<'_, E> {
@@ -132,6 +140,19 @@ impl<T, E> Context<T, E> for Result<T, E> {
 pub struct Frame<'a, E> { source: &'a E, index: usize }
 
 impl<'a, E: Report> Frame<'a, E> {
+    pub fn source(&self) -> core::Option<Frame<'a, E>> {
+        if self.index + 1 >= self.source.depth() { return core::Option::None; }
+        core::Option::Some(Frame { source: self.source, index: self.index + 1 })
+    }
+
+    pub fn downcast_ref<T: core::any::Any>(&self) -> Result<&'a T, crate::Mismatch> {
+        self.source.frame_ref::<T>(self.index)
+    }
+
+    pub fn is<T: core::any::Any>(&self) -> bool {
+        match self.downcast_ref::<T>() { Ok(_) => true, Err(_) => false }
+    }
+
     pub fn first(source: &'a E) -> Self { Frame { source, index: 0 } }
 }
 
@@ -149,10 +170,11 @@ pub struct Chain<'a, E> {
     source: &'a E,
     front: usize,
     back: usize,
+    reversed: bool,
 }
 
 pub fn chain<E: Report>(source: &E) -> Chain<'_, E> {
-    Chain { source, front: 0, back: source.depth() }
+    Chain { source, front: 0, back: source.depth(), reversed: false }
 }
 
 impl<'a, E> Chain<'a, E> {
@@ -160,32 +182,39 @@ impl<'a, E> Chain<'a, E> {
     pub fn is_empty(&self) -> bool { self.front == self.back }
 
     pub fn clone(&self) -> Chain<'a, E> {
-        Chain { source: self.source, front: self.front, back: self.back }
+        Chain { source: self.source, front: self.front, back: self.back, reversed: self.reversed }
     }
 
-    pub fn nth(&mut self, n: usize) -> Result<Frame<'a, E>, End> {
+    pub fn size_hint(&self) -> (usize, core::Option<usize>) {
+        (self.len(), core::Option::Some(self.len()))
+    }
+
+    pub fn rev(mut self) -> Self {
+        self.reversed = !self.reversed;
+        self
+    }
+
+    fn take_at(&mut self, n: usize, back: bool) -> Result<Frame<'a, E>, End> {
         if n >= self.len() { self.front = self.back; return Err(End {}); }
-        self.front += n;
-        self.next()
-    }
-
-    pub fn nth_back(&mut self, n: usize) -> Result<Frame<'a, E>, End> {
-        if n >= self.len() { self.back = self.front; return Err(End {}); }
-        self.back -= n;
-        self.next_back()
-    }
-
-    pub fn next(&mut self) -> Result<Frame<'a, E>, End> {
-        if self.front == self.back { return Err(End {}); }
-        let index = self.front;
-        self.front += 1;
+        let index = if back {
+            self.back -= n + 1;
+            self.back
+        } else {
+            self.front += n + 1;
+            self.front - 1
+        };
         Ok(Frame { source: self.source, index })
     }
 
-    pub fn next_back(&mut self) -> Result<Frame<'a, E>, End> {
-        if self.front == self.back { return Err(End {}); }
-        self.back -= 1;
-        Ok(Frame { source: self.source, index: self.back })
+    pub fn nth(&mut self, n: usize) -> Result<Frame<'a, E>, End> { self.take_at(n, self.reversed) }
+    pub fn nth_back(&mut self, n: usize) -> Result<Frame<'a, E>, End> { self.take_at(n, !self.reversed) }
+    pub fn next(&mut self) -> Result<Frame<'a, E>, End> { self.nth(0) }
+    pub fn next_back(&mut self) -> Result<Frame<'a, E>, End> { self.nth_back(0) }
+}
+
+impl Chain<'static, ()> {
+    pub fn default() -> Self {
+        Chain { source: &(), front: 0, back: 0, reversed: false }
     }
 }
 
@@ -211,6 +240,10 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
     }
 
     fn depth(&self) -> usize { 1 + self.cause.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        if index == 0 { return Err(crate::Mismatch {}); }
+        self.cause.frame_ref::<T>(index - 1)
+    }
 
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { self.context.describe(out); }
@@ -272,6 +305,7 @@ impl Condition {
 }
 
 impl Report for Condition {
+    crate::leaf_frame!();
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         out.text(b"Condition failed: `");
         let mut i = 0usize;

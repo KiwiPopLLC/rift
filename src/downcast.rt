@@ -241,3 +241,22 @@ impl<'a> Downcast<&'a str> for &'a str {
     fn get_mut(&mut self) -> Result<&mut Self, Mismatch> { Ok(self) }
     fn take(self) -> Result<Self, Self> { Ok(self) }
 }
+
+/// Include inside a static leaf's Report implementation to opt in to
+/// exact type lookup when walking an error chain.
+#[macro_export]
+macro_rules! leaf_frame {
+    () => { $crate::leaf_frame!(@wrapper this index { Err($crate::Mismatch {}) }); };
+    (@wrapper $owner:ident $i:ident $lookup:block) => {
+        fn frame_ref<RiftFrame: core::any::Any>(&self, index: usize) -> Result<&RiftFrame, $crate::Mismatch> {
+            if index == 0 {
+                return match core::any::cast_ref::<Self, RiftFrame>(self) {
+                    Ok(v) => Ok(v), Err(_) => Err($crate::Mismatch {}),
+                };
+            }
+            let $owner = self;
+            let $i = index;
+            $lookup
+        }
+    };
+}

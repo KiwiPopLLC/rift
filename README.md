@@ -274,6 +274,27 @@ Integer reports cover signed and unsigned 128-bit values. A 40-byte buffer fits 
 
 Cloning `Chain` copies the current traversal position without copying the errors. `nth` and `nth_back` consume skipped frames and the returned frame. An out-of-range index exhausts that iterator.
 
+`rev()` reverses the remaining traversal, and `size_hint()` returns
+`(len, Some(len))`. `Chain::default()` is empty. Use `Error::source()`
+for the first cause after the outer display frame. Continue with
+`Frame::source()` until it returns `core::Option::None`. A frame borrows
+the error independently of the iterator that produced it.
+
+`frame.is::<T>()` and `frame.downcast_ref::<T>()` inspect only the error
+at that depth. For example, a transparent wrapper occupies its wrapped
+error's position, and the next frame is the wrapped error's source.
+A failed lookup returns `Mismatch`. For typed context labels and mutable
+or consuming access, use the whole error's downcast methods instead.
+
+Generated errors and built-in numeric causes support frame lookup. A
+custom static leaf can include `rift::leaf_frame!();` inside its `Report`
+implementation. A custom wrapper can implement `Report::frame_ref` to
+follow its own source layout. Reports without this hook, borrowed text
+and label frames still render and participate in traversal, but return
+`Mismatch` on frame lookup. See [the source tests](tests/derive.rt) for
+the same transparent and named wrapper cases as Rust's thiserror.
+
+
 `render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
 
 Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Simple comparisons evaluate both operands once and include their values when the detail fits 96 bytes. This requires a shared operand type implementing `Report`. Both sides recognize identifiers, calls, field access, indexing, unary minus, negation, dereferencing and simple arithmetic with an identifier on the left. Parenthesize compound right operands to preserve their grouping. Other conditions retain expression-only diagnostics and short-circuit evaluation.

@@ -26,6 +26,7 @@ fn expensive(n: &mut u32) -> &'static [u8; 4] {
 #[derive(Drop)]
 struct Status { code: usize }
 impl Report for Status {
+    rift::leaf_frame!();
     fn describe<const N: usize>(&self, output: &mut Message<N>) {
         output.text(b"HTTP ");
         output.decimal(self.code);
@@ -35,6 +36,20 @@ impl Report for Status {
 fn offline() -> Status { Status { code: 503 } }
 
 pub fn check_chain() -> u8 {
+    let label = [b'u', b'p'];
+    let e = Error::new(offline()).context(&label);
+    match e.source() {
+        core::Option::Some(f) => match f.downcast_ref::<Status>() {
+            Ok(status) => if status.code != 503 { return 215; }, _ => return 216,
+        },
+        _ => return 217,
+    }
+    let e = Error::new(Application::from(Configuration::from(Missing {})));
+    if !e.display().is::<Application>() || e.display().is::<Configuration>() { return 218; }
+    match e.source() { core::Option::Some(f) => if !f.is::<Missing>() { return 219; }, _ => return 220 }
+    let mut walk = e.chain().rev();
+    if let Ok(_) = walk.nth(18446744073709551615usize) { return 221; }
+    if !walk.is_empty() { return 222; }
     let rc = detailed(); if rc != 0 { return rc; }
     let mut n = 0u32;
     match once(&mut n) { Err(e) => if !equal(&e, b"Condition failed: `inc(n) >= 2` (1 vs 2)") { return 234; }, _ => return 230 }

@@ -20,6 +20,7 @@ rift::error_enum! {
 }
 
 pub fn run() -> u8 {
+    let frames = frame_types(); if frames != 0 { return frames; }
     let rc = tuple_structs(); if rc != 0 { return rc; }
     let named = conversions();
     if named != 0 { return named; }
@@ -241,5 +242,51 @@ fn tuple_structs() -> u8 {
     if f.depth() != 2 { return 243; }
     let n = match rift::render(&f.display(), &mut out) { Ok(n) => n, _ => return 244 };
     if !crate::matches(&out, n, b"bad number expected an unsigned integer") { return 245; }
+    0
+}
+
+// The outer context label is recoverable through Error, while a frame
+// downcast sees only the concrete error at that depth.
+fn frame_types() -> u8 {
+    use core::Option::{None, Some};
+    let request = Request { id: 8, source: ParseIntError::InvalidDigit { offset: 3, byte: b'x' } };
+    let mut e = Error::new(App::from(request)).context(42u32);
+    if !e.is::<u32>() { return 1; }
+    match e.downcast_mut::<Request>() { Ok(r) => r.id = 9, _ => return 2 }
+    let outer = e.display();
+    if outer.is::<u32>() || outer.is::<App>() { return 3; }
+    let app = match e.source() { Some(v) => v, None => return 4 };
+    if !app.is::<App>() || app.is::<Request>() { return 5; }
+    let req = match app.source() { Some(v) => v, None => return 6 };
+    match req.downcast_ref::<Request>() { Ok(r) => if r.id != 9 { return 7; }, _ => return 8 }
+    if req.is::<ParseIntError>() { return 9; }
+    let leaf = match req.source() { Some(v) => v, None => return 10 };
+    match leaf.downcast_ref::<ParseIntError>() {
+        Ok(ParseIntError::InvalidDigit { offset: 3, byte: b'x' }) => {}, _ => return 11,
+    }
+    if let Some(_) = leaf.source() { return 12; }
+    let mut rev = e.chain().rev();
+    match rev.size_hint() { (4, Some(4)) => {}, _ => return 13 }
+    match rev.next() { Ok(f) => if !f.is::<ParseIntError>() { return 14; }, _ => return 15 }
+    match rev.next_back() { Ok(f) => if f.is::<App>() { return 16; }, _ => return 17 }
+    match rev.size_hint() { (2, Some(2)) => {}, _ => return 18 }
+    let mut other = rev.clone().rev();
+    match other.nth_back(1) { Ok(f) => if !f.is::<App>() { return 19; }, _ => return 20 }
+    if !other.is_empty() || rev.len() != 2 { return 21; }
+    match rev.nth(1) { Ok(f) => if !f.is::<App>() { return 22; }, _ => return 23 }
+    if let Ok(_) = rev.next_back() { return 24; }
+    let mut empty = rift::Chain::default();
+    match empty.size_hint() { (0, Some(0)) => {}, _ => return 25 }
+    if let Ok(_) = empty.next() { return 26; }
+    let e = Error::new(Wrapper::from(App::from(Request { id: 1, source: ParseIntError::Empty })));
+    if !e.display().is::<Wrapper>() || e.display().is::<App>() { return 27; }
+    match e.source() { Some(f) => if !f.is::<Request>() { return 28; }, _ => return 29 }
+    let e = Error::new(Failure::Other(ParseIntError::Empty));
+    if let Some(_) = e.source() { return 30; }
+    let e = Error::new(Failure::Invalid(ParseIntError::Empty)).context(b"parse");
+    let mut chain = e.chain();
+    match chain.nth(1) { Ok(f) => if !f.is::<Failure>() { return 31; }, _ => return 32 }
+    match chain.next() { Ok(f) => if !f.is::<ParseIntError>() { return 33; }, _ => return 34 }
+    if let Some(_) = rift::anyhow!(b"literal").source() { return 35; }
     0
 }

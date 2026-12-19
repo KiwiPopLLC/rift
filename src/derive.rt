@@ -140,6 +140,13 @@ macro_rules! error_enum {
     (@select [$($action:tt)*] [$($cause:ident)?] ([] $field:ident $copy:ident) $($tail:tt)*) => {
         $crate::error_enum!(@select [$($action)*] [$($cause)?] $($tail)*)
     };
+    (@select [lookup $i:ident (transparent)] [$cause:ident]) => {
+        $crate::Report::frame_ref($cause, $i)
+    };
+    (@select [lookup $i:ident ($($parts:tt)*)] [$cause:ident]) => {
+        $crate::Report::frame_ref($cause, $i - 1)
+    };
+    (@select [lookup $i:ident ($($parts:tt)*)] []) => { Err($crate::Mismatch {}) };
     (@select [depth ($($parts:tt)*)] [$($cause:ident)?]) => {
         $crate::error_depth!(($($parts)*) $($cause)?)
     };
@@ -192,6 +199,15 @@ macro_rules! error_enum {
             $( $(([$marker] $source))? $($( ([$($attr)?] $ty) )*)? )*);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                match this {
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [lookup index ($($parts)*)] [$($marker)?]
+                            $($( ([$($attr)?] $field $field) )*)?)
+                    },)*
+                }
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }
@@ -227,6 +243,10 @@ macro_rules! Error {
         $crate::context_sources!($name, $source);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                $crate::Report::frame_ref(&this.0, index)
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::Report::describe(&self.0, out);
             }
@@ -254,6 +274,12 @@ macro_rules! Error {
         $crate::downcast!($name);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                match this {
+                    $($name::$variant(source) => $crate::Report::frame_ref(source, index),)*
+                }
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 match self {
                     $($name::$variant(source) => $crate::Report::describe(source, out),)*
@@ -283,6 +309,7 @@ macro_rules! error_struct {
         $crate::downcast!($name);
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!();
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 out.fields($pattern, $crate::arguments!());
             }
@@ -297,6 +324,11 @@ macro_rules! error_struct {
         $crate::impl_into_error!($name);
         $crate::error_struct!(@source $marker $name $ty);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                let cause = &this.0;
+                $crate::error_enum!(@select [lookup index ($($parts)*)] [cause])
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }
@@ -330,6 +362,7 @@ macro_rules! error_struct {
     };
     (@tuple $name:ident $pattern:literal [$($field:ident)+] $more:tt) => {
         impl $crate::Report for $name {
+            $crate::leaf_frame!();
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 let $name($($field),+) = self;
                 out.fields($pattern, $crate::arguments!($($field),+));
@@ -348,6 +381,11 @@ macro_rules! error_struct {
         $crate::impl_into_error!($name);
         $crate::error_enum!(@named_from [$name] $(([$($attr)?] $field $ty))+);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                let $name { $($field,)+ } = this;
+                $crate::error_enum!(@select [lookup index ($($parts)*)] [] $(([$($attr)?] $field $field))+)
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }

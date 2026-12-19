@@ -27,6 +27,9 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        E::frame_ref::<T>(*self, index)
+    }
     fn debug_as_display(&self) -> bool { E::debug_as_display(*self) }
     fn format_count(&self) -> core::Option<usize> { E::format_count(*self) }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
@@ -44,6 +47,7 @@ impl<'a, E: Report> Report for &'a E {
 }
 
 impl<const M: usize> Report for [u8; M] {
+    crate::leaf_frame!();
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
         out.text_prefix(self, M, limit);
     }
@@ -51,6 +55,7 @@ impl<const M: usize> Report for [u8; M] {
 }
 
 impl Report for bool {
+    crate::leaf_frame!();
     fn debug_as_display(&self) -> bool { true }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
         if *self { out.text_prefix(b"true", 4, limit); } else { out.text_prefix(b"false", 5, limit); }
@@ -60,6 +65,7 @@ impl Report for bool {
 }
 
 impl Report for isize {
+    crate::leaf_frame!();
     fn integer_bits(&self) -> core::Option<u128> { core::Option::Some((*self as u128) & 18446744073709551615u128) }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self); }
 }
@@ -67,6 +73,7 @@ impl Report for isize {
 macro_rules! signed {
     ($ty:ty, $mask:literal) => {
         impl Report for $ty {
+            crate::leaf_frame!();
             fn integer_bits(&self) -> core::Option<u128> { core::Option::Some((*self as u128) & $mask) }
             fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self as isize); }
         }
@@ -80,6 +87,7 @@ signed!(i64, 18446744073709551615u128);
 macro_rules! unsigned {
     ($ty:ty) => {
         impl Report for $ty {
+            crate::leaf_frame!();
             fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
             fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
         }
@@ -90,6 +98,7 @@ unsigned!(u16);
 unsigned!(u32);
 unsigned!(u64);
 impl Report for usize {
+    crate::leaf_frame!();
     fn format_count(&self) -> core::Option<usize> { core::Option::Some(*self) }
     fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
@@ -107,6 +116,7 @@ impl<const N: usize> Owned<N> {
 }
 
 impl<const N: usize> Report for Owned<N> {
+    crate::leaf_frame!();
     fn describe_precision<const M: usize>(&self, out: &mut Message<M>, limit: usize, _alternate: bool) {
         out.text_prefix(&self.bytes, self.len, limit);
     }
@@ -181,6 +191,7 @@ pub fn render_pretty<E: Report, const N: usize>(
 }
 
 impl Report for u128 {
+    crate::leaf_frame!();
     fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self) }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         if *self >= 10 { (*self / 10).describe(out); }
@@ -189,6 +200,7 @@ impl Report for u128 {
 }
 
 impl Report for i128 {
+    crate::leaf_frame!();
     fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         if *self < 0 {
