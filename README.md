@@ -187,8 +187,14 @@ with ASCII fill. Width counts Unicode scalar values for UTF-8 text, while
 the output buffer counts bytes. For example, `{:*^8}` renders -42 as
 `**-42***`. Numeric `+` and zero padding keep the sign before the radix
 prefix, so `{:+#08x}` renders 42 as `+0x0002a`. Noninteger radix formats,
-dynamic widths, padded debug output and precision are unsupported.
-Backtrace capture remains open.
+dynamic widths and padded debug output are unsupported.
+
+Literal display precision such as `{:.2}` keeps at most two Unicode scalar
+values in UTF-8 text or a boolean spelling. Truncation happens before
+alignment and capacity checks. For example, `{:*^5.2}` formats `abc` as
+`*ab**`. Integers ignore precision. A custom `Report` can override
+`describe_precision` to honor it. The default preserves its ordinary
+display. Debug and dynamic precision and backtrace capture remain open.
 
 In a single-source variant, `#[error(b"port {0}")]` interpolates the
 source's first display frame. The chain still includes that source, so

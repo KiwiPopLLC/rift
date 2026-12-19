@@ -6,7 +6,7 @@ use crate::{Report, Message, FormatError, FormatErrorKind};
 pub struct Key {
     start: usize, end: usize, index: usize,
     align: u8, fill: u8, plus: bool,
-    alternate: bool, zero: bool, width: usize, kind: u8,
+    alternate: bool, zero: bool, width: usize, precision: core::Option<usize>, kind: u8,
 }
 
 fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
@@ -57,6 +57,7 @@ impl Key {
         let mut alternate = false;
         let mut zero = false;
         let mut width = 0usize;
+        let mut precision = core::Option::None;
         let mut kind = 0u8;
         if *cursor < M && bytes[*cursor] == b':' {
             *cursor += 1;
@@ -84,6 +85,18 @@ impl Key {
                 width = width * 10 + next;
                 *cursor += 1;
             }
+            if *cursor < M && bytes[*cursor] == b'.' {
+                *cursor += 1;
+                if *cursor >= M || !digit(bytes[*cursor]) { return Err(invalid); }
+                let mut limit = 0usize;
+                while *cursor < M && digit(bytes[*cursor]) {
+                    let next = (bytes[*cursor] - b'0') as usize;
+                    if !fits(limit, next) { return Err(invalid); }
+                    limit = limit * 10 + next;
+                    *cursor += 1;
+                }
+                precision = core::Option::Some(limit);
+            }
             if *cursor < M && bytes[*cursor] != b'}' {
                 kind = bytes[*cursor];
                 if kind != b'x' && kind != b'X' && kind != b'o' && kind != b'b' && kind != b'?' {
@@ -94,16 +107,15 @@ impl Key {
         }
         if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
         *cursor += 1;
-        Ok(Key { start, end, index, align, fill, plus, alternate, zero, width, kind })
+        Ok(Key { start, end, index, align, fill, plus, alternate, zero, width, precision, kind })
     }
 
     fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
         if self.width == 0 && !self.zero && !self.plus {
-            if self.kind == 0 {
-                if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
-                return Ok(true);
-            }
             if self.kind == b'?' {
+                if let core::Option::Some(_) = self.precision {
+                    return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
+                }
                 value.describe_debug(out, self.alternate);
                 return Ok(true);
             }
@@ -123,7 +135,9 @@ impl Key {
         if self.width > N - start { out.full = true; return Ok(true); }
         let mut prefix = 0usize;
         if self.kind == 0 {
-            if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
+            if let core::Option::Some(limit) = self.precision {
+                value.describe_precision(out, limit, self.alternate);
+            } else if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
             if out.len > start && out.bytes[start] == b'-' { prefix = 1; }
         } else {
             let radix = if self.kind == b'b' { 2u128 } else if self.kind == b'o' { 8u128 } else { 16u128 };
@@ -152,6 +166,7 @@ impl Key {
             out.len += 1;
             prefix += 1;
         }
+        if self.width == 0 { return Ok(true); }
         // Width is measured in scalar values for UTF-8, capacity in bytes.
         let mut width = 0usize;
         let mut pos = start;

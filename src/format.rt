@@ -27,6 +27,9 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
+        E::describe_precision(*self, out, limit, alternate);
+    }
     fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
         E::describe_debug(*self, out, alternate);
     }
@@ -39,10 +42,16 @@ impl<'a, E: Report> Report for &'a E {
 }
 
 impl<const M: usize> Report for [u8; M] {
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        out.text_prefix(self, M, limit);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self); }
 }
 
 impl Report for bool {
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        if *self { out.text_prefix(b"true", 4, limit); } else { out.text_prefix(b"false", 5, limit); }
+    }
     fn describe_debug<const N: usize>(&self, out: &mut Message<N>, _alternate: bool) { self.describe(out); }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.boolean(*self); }
 }
@@ -91,6 +100,9 @@ impl<const N: usize> Owned<N> {
 }
 
 impl<const N: usize> Report for Owned<N> {
+    fn describe_precision<const M: usize>(&self, out: &mut Message<M>, limit: usize, _alternate: bool) {
+        out.text_prefix(&self.bytes, self.len, limit);
+    }
     fn describe<const M: usize>(&self, out: &mut Message<M>) {
         let mut i = 0usize;
         while i < self.len {

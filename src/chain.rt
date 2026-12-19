@@ -65,6 +65,9 @@ impl<E: Report> Error<E> {
 pub struct Text<'a, const M: usize> { pub bytes: &'a [u8; M] }
 
 impl<'a, const M: usize> Report for Text<'a, M> {
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        out.text_prefix(self.bytes, M, limit);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self.bytes); }
 }
 

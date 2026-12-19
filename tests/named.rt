@@ -28,6 +28,20 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    let text = b"\xc3\xa9\xf0\x9f\x8d\x8bx";
+    match rift::format!(48, b"{:.2}|{:*^5.2}|{:.0}|{:.2}|{:.2}|{:.2x}", text, text, b"abc", true, 12345u32, 74565u32) {
+        Ok(t) => if !matches(&t, b"\xc3\xa9\xf0\x9f\x8d\x8b|*\xc3\xa9\xf0\x9f\x8d\x8b**||tr|12345|12345") { return 227; },
+        _ => return 228,
+    }
+    match rift::format!(2, b"{:.1}", text) {
+        Ok(t) => if !matches(&t, b"\xc3\xa9") { return 229; }, _ => return 230,
+    }
+    match rift::format!(1, b"{:.1}", text) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 231,
+    }
+    match rift::format!(4, b"x{:.18446744073709551616}", text) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 232,
+    }
     match rift::format!(48, b"{:*^8}|{:<5}|{:>6}|{:+#08x}", -42i32, 9u8, true, 42u32) {
         Ok(t) => if !matches(&t, b"**-42***|9    |  true|+0x0002a") { return 221; },
         _ => return 222,

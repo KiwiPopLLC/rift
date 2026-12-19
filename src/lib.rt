@@ -25,6 +25,12 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    /// Text-like values can implement scalar precision before buffer checks.
+    /// Custom display implementations decide whether to honor precision.
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
+        if alternate { self.describe(out); } else { self.describe_at(0, out); }
+    }
+
     /// Original-width bits for non-decimal integer formats.
     fn integer_bits(&self) -> core::Option<u128> { core::Option::None }
     fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
@@ -70,6 +76,19 @@ impl<const N: usize> Message<N> {
         if self.len >= N { self.full = true; return; }
         self.bytes[self.len] = byte;
         self.len += 1;
+    }
+
+    fn text_prefix<const M: usize>(&mut self, bytes: &[u8; M], len: usize, limit: usize) {
+        let mut i = 0usize;
+        let mut count = 0usize;
+        while i < len && i < M {
+            if bytes[i] & 192 != 128 {
+                if count == limit { break; }
+                count += 1;
+            }
+            self.byte(bytes[i]);
+            i += 1;
+        }
     }
 
     pub fn text<const M: usize>(&mut self, bytes: &[u8; M]) {
