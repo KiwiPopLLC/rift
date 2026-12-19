@@ -16,6 +16,8 @@ rift::error_enum! {
 }
 
 pub fn run() -> u8 {
+    let named = conversions();
+    if named != 0 { return named; }
     let rc = named_source();
     if rc != 0 { return rc; }
     let code = typed();
@@ -146,4 +148,43 @@ fn named_source() -> u8 {
         return 215;
     }
     0
+}
+
+rift::error_struct! {
+    #[error(b"request {id}")]
+    pub struct Request { pub id: u32, source: ParseIntError }
+}
+
+rift::error_enum! {
+    enum App {
+        #[error(b"network: {cause}")]
+        Network { #[from] cause: Request },
+        #[error(b"missing")]
+        Missing,
+    }
+}
+
+rift::error_struct! {
+    #[error(transparent)]
+    struct Wrapper { #[from] inner: App }
+}
+
+fn conversions() -> u8 {
+    let request: Result<(), Request> = Err(Request { id: 7, source: ParseIntError::Empty });
+    let app: Result<(), App> = request.convert();
+    let wrapper: Result<(), Wrapper> = app.convert();
+    let outer = match wrapper { Err(e) => rift::anyhow!(e), _ => return 221 };
+    if outer.chain().len() != 3 { return 222; }
+    let mut message = [0u8; 96];
+    let n = match rift::render(&outer, &mut message) { Ok(n) => n, _ => return 223 };
+    if !crate::matches(&message, n, b"network: request 7: request 7: expected an unsigned integer") { return 224; }
+    let mut error = match outer.downcast::<App>() { Ok(v) => Error::new(v), _ => return 225 };
+    match error.downcast_mut::<Request>() { Ok(r) => r.id = 42, _ => return 226 }
+    match error.downcast_ref::<Request>() { Ok(r) => if r.id != 42 { return 227; }, _ => return 228 }
+    match error.downcast::<Request>() { Ok(v) => if v.id != 42 { return 229; }, _ => return 230 }
+    let missing = Error::new(App::Missing);
+    match missing.downcast::<Request>() {
+        Err(v) => match v.into_inner() { App::Missing => 0, _ => 231 },
+        _ => 232,
+    }
 }

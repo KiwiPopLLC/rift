@@ -86,6 +86,43 @@ macro_rules! error_frame {
 #[macro_export]
 macro_rules! error_enum {
     (@invalid $message:literal) => { builtin # compile_error };
+    // A named #[from] field has to initialize the entire variant or struct.
+    (@named_from [$name:ident $(:: $variant:ident)?] ([from] $field:ident $source:ty)) => {
+        impl $crate::FromError<$source> for $name {
+            fn from(value: $source) -> $name { $name $(::$variant)? { $field: value } }
+        }
+        impl $crate::Downcast<$source> for $name {
+            fn get_ref(&self) -> Result<&$source, $crate::Mismatch> {
+                match self {
+                    $name $(::$variant)? { $field } => Ok($field),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn get_mut(&mut self) -> Result<&mut $source, $crate::Mismatch> {
+                match self {
+                    $name $(::$variant)? { $field } => Ok($field),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn take(self) -> Result<$source, Self> {
+                match self {
+                    $name $(::$variant)? { $field } => Ok($field),
+                    other => Err(other),
+                }
+            }
+        }
+    };
+    (@named_from [$($path:tt)*] $($fields:tt)*) => {
+        $crate::error_enum!(@check_fields $($fields)*);
+    };
+    (@check_fields) => {};
+    (@check_fields ([from] $field:ident $ty:ty) $($tail:tt)*) => {
+        $crate::error_enum!(@invalid "a conversion requires a single field");
+    };
+    (@check_fields $head:tt $($tail:tt)*) => { $crate::error_enum!(@check_fields $($tail)*); };
+    (@select [$($action:tt)*] [] ([from] $field:ident $copy:ident)) => {
+        $crate::error_enum!(@select [$($action)*] [$field])
+    };
     // Scan named fields once per expansion. Keep the original binding
     // when recognizing a field named source. Only one cause is allowed.
     (@select [$($action:tt)*] [] ([source] $field:ident $copy:ident) $($tail:tt)*) => {
@@ -146,6 +183,7 @@ macro_rules! error_enum {
                 }
             }
         }
+        $($($crate::error_enum!(@named_from [$name :: $variant] $(([$($attr)?] $field $ty))*);)?)*
         $($($crate::convert_source!($name, $variant, $marker, $source);)?)*
     };
 }
@@ -198,6 +236,36 @@ macro_rules! Error {
                 match self {
                     $($name::$variant(source) => $crate::Report::describe_at(source, index, out),)*
                 }
+            }
+        }
+    };
+}
+
+/// A named struct whose display and source follow the same rules as an
+/// error_enum! variant. Plain fields may carry additional context.
+#[macro_export]
+macro_rules! error_struct {
+    (#[error($($parts:tt)*)] $visibility:vis struct $name:ident {
+        $($(#[$attr:ident])? $vis:vis $field:ident: $ty:ty),+ $(,)?
+    }) => {
+        #[derive(Drop)]
+        $visibility struct $name { $($vis $field: $ty,)+ }
+
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        $crate::error_enum!(@named_from [$name] $(([$($attr)?] $field $ty))+);
+        impl $crate::Report for $name {
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+            fn depth(&self) -> usize {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [depth ($($parts)*)] [] $(([$($attr)?] $field $field))+)
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [frame out index ($($parts)*) { $($field),+ }]
+                    [] $(([$($attr)?] $field $field))+);
             }
         }
     };

@@ -292,8 +292,8 @@ mark one differently named field with `#[source]`. For example,
 `Request { id: u32, source: ParseIntError }` adds the parse error to
 the chain even when the label only mentions the ID. Including
 `{source}` in the template renders the first source frame in that
-label. Named causes do not generate conversions. Use a tuple variant
-for `#[from]`. See [nested named sources](tests/derive.rt).
+label. A sole field marked `#[from]` generates a conversion and also
+acts as the source. See [nested named sources](tests/derive.rt).
 
 ### Formatting a report in a template
 
@@ -306,3 +306,30 @@ for string messages. Typed leaves use their display text by default
 because Rattle has no general Rust Debug implementation. Override
 `Report::describe_debug` to customize that representation.
 See [format examples](tests/named.rt).
+
+### Named error structs and conversions
+
+```rust
+rift::error_struct! {
+    #[error(b"request {id}")]
+    pub struct Request { pub id: u32, source: ParseIntError }
+}
+
+rift::error_enum! {
+    enum App {
+        #[error(b"network: {cause}")]
+        Network { #[from] cause: Request },
+        #[error(b"missing")]
+        Missing,
+    }
+}
+```
+
+The struct macro accepts named fields with the same source selection and
+formatting rules as an enum variant. A single named `#[from]` field
+generates FromError, supports ResultExt::convert and registers a typed
+downcast. Additional fields on such a conversion are rejected. Use
+`#[source]` instead when the caller must supply other fields.
+Transparent wrappers forward the inner frames without adding a label.
+[The conversion tests](tests/derive.rt) check nested rendering, mutable
+access and recovery of the original error on a failed downcast.
