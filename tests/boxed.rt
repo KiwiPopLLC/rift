@@ -1,0 +1,102 @@
+use rift::{BoxError, Error, Message, Report, render};
+
+#[derive(Drop)]
+struct Number(u32);
+impl Report for Number {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        out.text(b"number ");
+        out.decimal(self.0 as usize);
+    }
+}
+
+fn make(first: bool) -> Result<BoxError, isize> {
+    if first { BoxError::new(Number(7)) } else { BoxError::new(false) }
+}
+
+fn shows<E: Report, const N: usize>(error: &E, expected: &[u8; N]) -> bool {
+    let mut bytes = [0u8; 64];
+    match render(error, &mut bytes) {
+        Ok(len) => crate::matches(&bytes, len, expected),
+        Err(_) => false,
+    }
+}
+
+struct Tracked { count: *mut u32, weight: u32 }
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        // cleanup keeps the counter live until all values have been released.
+        unsafe { *self.count += self.weight; }
+    }
+}
+impl Report for Tracked {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.decimal(self.weight as usize); }
+}
+
+fn release<T: Drop>(value: T) {}
+
+fn cleanup() -> u8 {
+    let mut total = 0u32;
+    let count = &raw mut total;
+    let e = match BoxError::new(Tracked { count, weight: 1 }) { Ok(e) => e, _ => return 31 };
+    let e = match e.context(Tracked { count, weight: 10 }) { Ok(e) => e, _ => return 32 };
+    let e = match e.context(Tracked { count, weight: 100 }) { Ok(e) => e, _ => return 33 };
+    let e = match e.downcast::<Number>() { Err(e) => e, _ => return 34 };
+    if total != 0 { return 35; }
+    let outer = match e.downcast::<Tracked>() { Ok(t) => t, _ => return 36 };
+    if total != 11 || outer.weight != 100 { return 37; }
+    release(outer);
+    if total != 111 { return 38; }
+    let e = match BoxError::new(Tracked { count, weight: 1000 }) { Ok(e) => e, _ => return 39 };
+    release(e);
+    if total != 1111 { return 40; }
+    0
+}
+
+#[derive(Drop)]
+struct Long {}
+impl Report for Long {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(&[65u8; 4097]); }
+}
+
+pub fn run() -> u8 {
+    let e = match make(false) { Ok(e) => e, _ => return 1 };
+    if !e.is::<bool>() || !shows(&e, b"false") { return 2; }
+    let e = match make(true) { Ok(e) => e, _ => return 3 };
+    if e.is::<u32>() || !e.is::<Number>() { return 4; }
+    let e = match e.context(12u32) { Ok(e) => e, _ => return 5 };
+    let mut e = match e.context(42u32) { Ok(e) => e, _ => return 6 };
+    match e.downcast_ref::<u32>() { Ok(n) => if *n != 42 { return 7; }, _ => return 8 }
+    match e.downcast_mut::<Number>() { Ok(n) => n.0 = 9, _ => return 9 }
+    let e = match e.downcast::<i32>() { Err(e) => e, _ => return 10 };
+    if !shows(&e, b"42: 12: number 9") || e.chain().len() != 3 { return 11; }
+    if !shows(&e.display(), b"42") { return 12; }
+    match e.source() {
+        core::Option::Some(f) => if !f.is::<u32>() || !shows(&f, b"12") { return 13; },
+        _ => return 14,
+    }
+    let mut chain = e.chain();
+    match chain.next_back() {
+        Ok(f) => if !f.is::<Number>() || !shows(&f, b"number 9") { return 15; },
+        _ => return 16,
+    }
+    match e.downcast::<u32>() { Ok(42) => {}, _ => return 17 }
+    let e = match Error::new(Number(7)).into_boxed_dyn_error() { Ok(e) => e, _ => return 18 };
+    if e.is::<Number>() || !shows(&e, b"number 7") { return 19; }
+    let e = match Error::new(Number(7)).reallocate_into_boxed_dyn_error_without_backtrace() {
+        Ok(e) => Error::from_boxed(e), _ => return 20,
+    };
+    match e.downcast::<Number>() { Ok(Number(7)) => {}, _ => return 21 }
+    let e = match BoxError::new(Long {}) { Ok(e) => e, _ => return 22 };
+    let mut output = [42u8; 4097];
+    if let Ok(_) = render(&e, &mut output) { return 23; }
+    if output[0] != 42 { return 24; }
+    let e = match BoxError::new(Error::new(Number(1)).context(2u32)) {
+        Ok(e) => e, _ => return 25,
+    };
+    if e.depth() != 2 || !shows(&e, b"2: number 1") { return 26; }
+    match e.root_cause() {
+        Ok(f) => if !shows(&f, b"number 1") { return 27; },
+        _ => return 28,
+    }
+    cleanup()
+}

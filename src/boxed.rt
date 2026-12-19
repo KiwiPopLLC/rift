@@ -1,0 +1,223 @@
+//! Type-erased ownership for functions with unrelated error branches.
+use crate::{Chain, Downcast, Error, Frame, Message, Mismatch, Report};
+use core::any::{Any, TypeId};
+use core::mem;
+
+pub struct BoxError { head: *mut Node }
+
+struct Block<E> { header: Node, value: E }
+
+struct Node {
+    next: *mut Node,
+    base: *mut u8,
+    bytes: usize,
+    payload: *mut u8,
+    id: TypeId,
+    exposed: bool,
+    destroy: fn(*mut u8),
+    describe: fn(*mut u8, bool, usize, &mut Message<4096>),
+    depth: fn(*mut u8) -> usize,
+}
+
+// Private callbacks only receive the address of the initialized E in
+// their own block. Shared inspection ends before extraction or destruction.
+fn destroy<E: Drop>(p: *mut u8) {
+    unsafe { mem::drop_in_place(p as *mut E); }
+}
+fn moved(p: *mut u8) {}
+
+fn describe<E: Report>(p: *mut u8, full: bool, index: usize, out: &mut Message<4096>) {
+    let value = unsafe { &*(p as *const E) };
+    if full { value.describe(out); } else { value.describe_at(index, out); }
+}
+
+fn depth<E: Report>(p: *mut u8) -> usize {
+    unsafe { (&*(p as *const E)).depth() }
+}
+
+fn allocate<E: Any + Report + Drop>(value: E, next: *mut Node, exposed: bool) -> Result<*mut Node, isize> {
+    let size = mem::size_of::<Block<E>>();
+    if size > 18446744073709547520 || mem::align_of::<Block<E>>() > 4096 {
+        return Err(-75);
+    }
+    let bytes = ((size + 4095) / 4096) * 4096;
+    let base = unsafe { mem::map_pages(bytes) };
+    if mem::addr(base) == 0 { return Err(-12); }
+    let ptr = base as *mut Block<E>;
+    // Stable page-aligned mapping. Project both addresses using the
+    // concrete layout, without assuming header or value comes first.
+    let payload = unsafe { &raw mut (*ptr).value } as *mut u8;
+    let header = Node {
+        next, base, bytes, payload, exposed, id: TypeId::of::<E>(),
+        destroy: destroy::<E>, describe: describe::<E>, depth: depth::<E>,
+    };
+    unsafe {
+        mem::store(ptr, Block { header, value });
+        Ok(&raw mut (*ptr).header)
+    }
+}
+
+impl Drop for BoxError {
+    fn drop(&mut self) {
+        // Each node is exclusively owned, including after a successful
+        // extraction, which replaces only that node's destructor.
+        let mut p = self.head;
+        while mem::addr(p) != 0 {
+            unsafe {
+                let next = (*p).next;
+                let release = (*p).destroy;
+                release((*p).payload);
+                mem::unmap_pages((*p).base, (*p).bytes);
+                p = next;
+            }
+        }
+    }
+}
+
+impl BoxError {
+    fn wrap<E: Any + Report + Drop>(value: E, exposed: bool) -> Result<Self, isize> {
+        let head = match allocate(value, 0 as *mut Node, exposed) { Ok(p) => p, Err(code) => return Err(code) };
+        Ok(BoxError { head })
+    }
+
+    pub fn new<E: Any + Report + Drop>(value: E) -> Result<Self, isize> {
+        Self::wrap(value, true)
+    }
+
+    pub fn context<C: Any + Report + Drop>(mut self, label: C) -> Result<Self, isize> {
+        let head = match allocate(label, self.head, true) { Ok(p) => p, Err(code) => return Err(code) };
+        self.head = head;
+        Ok(self)
+    }
+
+    pub fn chain(&self) -> Chain<'_, Self> { crate::chain(self) }
+    pub fn source(&self) -> core::Option<Frame<'_, Self>> { Frame::first(self).source() }
+    pub fn root_cause(&self) -> Result<Frame<'_, Self>, crate::End> {
+        let mut frames = self.chain();
+        frames.next_back()
+    }
+    pub fn display(&self) -> Frame<'_, Self> { Frame::first(self) }
+
+    fn find<T: Any>(&self) -> *mut Node {
+        let mut p = self.head;
+        // The live owner retains the entire list throughout the search.
+        while mem::addr(p) != 0 {
+            unsafe {
+                if (*p).exposed && (*p).id.is::<T>() { return p; }
+                p = (*p).next;
+            }
+        }
+        p
+    }
+
+    pub fn is<T: Any>(&self) -> bool { mem::addr(self.find::<T>()) != 0 }
+
+    pub fn downcast_ref<T: Any>(&self) -> Result<&T, Mismatch> {
+        let p = self.find::<T>();
+        if mem::addr(p) == 0 { return Err(Mismatch {}); }
+        // The compiler witness matches T. Borrow for at most self's lifetime.
+        Ok(unsafe { &*((*p).payload as *const T) })
+    }
+
+    pub fn downcast_mut<T: Any>(&mut self) -> Result<&mut T, Mismatch> {
+        let p = self.find::<T>();
+        if mem::addr(p) == 0 { return Err(Mismatch {}); }
+        // Matching witness plus exclusive access to the owning chain.
+        Ok(unsafe { &mut *((*p).payload as *mut T) })
+    }
+
+    pub fn downcast<T: Any>(self) -> Result<T, Self> {
+        let p = self.find::<T>();
+        if mem::addr(p) == 0 { return Err(self); }
+        // Move exactly once and suppress destruction of the moved value.
+        unsafe {
+            (*p).destroy = moved;
+            Ok(mem::load((*p).payload as *const T))
+        }
+    }
+
+    fn locate(&self, mut index: usize) -> (*mut Node, usize) {
+        let mut p = self.head;
+        // Each label contributes one frame. Delegate all remaining
+        // indices to the last node's concrete Report implementation.
+        unsafe {
+            while index > 0 && mem::addr((*p).next) != 0 {
+                p = (*p).next;
+                index -= 1;
+            }
+        }
+        (p, index)
+    }
+}
+
+impl<T: Any> Downcast<T> for BoxError {
+    fn get_ref(&self) -> Result<&T, Mismatch> { self.downcast_ref::<T>() }
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch> { self.downcast_mut::<T>() }
+    fn take(self) -> Result<T, Self> { self.downcast::<T>() }
+}
+
+impl Error<BoxError> {
+    pub fn from_boxed(value: BoxError) -> Self { Error::new(value) }
+}
+
+impl<E: Any + Report + Drop> Error<E> {
+    pub fn into_boxed_dyn_error(self) -> Result<BoxError, isize> {
+        BoxError::wrap(self.into_inner(), false)
+    }
+
+    pub fn reallocate_into_boxed_dyn_error_without_backtrace(self) -> Result<BoxError, isize> {
+        BoxError::new(self.into_inner())
+    }
+}
+
+impl Report for BoxError {
+    fn depth(&self) -> usize {
+        let mut p = self.head;
+        let mut labels = 0usize;
+        // Re-read the base depth because mutable recovery may change it.
+        unsafe {
+            while mem::addr((*p).next) != 0 {
+                labels += 1;
+                p = (*p).next;
+            }
+            let measure = (*p).depth;
+            labels + measure((*p).payload)
+        }
+    }
+
+    fn frame_ref<T: Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        let (p, offset) = self.locate(index);
+        // Only a node's own frame has a stored identity witness.
+        unsafe {
+            if offset != 0 || !(*p).exposed || !(*p).id.is::<T>() { return Err(Mismatch {}); }
+            Ok(&*((*p).payload as *const T))
+        }
+    }
+
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        let mut p = self.head;
+        while mem::addr(p) != 0 {
+            // The shared owner keeps the callback and its payload live.
+            unsafe {
+                append(&*p, true, 0, out);
+                p = (*p).next;
+            }
+            if mem::addr(p) != 0 { out.text(b": "); }
+        }
+    }
+
+    fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        let (p, offset) = self.locate(index);
+        // Labels render as a single frame, even for multi-frame values.
+        unsafe { append(&*p, mem::addr((*p).next) != 0, offset, out); }
+    }
+}
+
+fn append<const N: usize>(node: &Node, full: bool, index: usize, out: &mut Message<N>) {
+    let mut tmp = Message { bytes: [0u8; 4096], len: 0, full: false };
+    let write = node.describe;
+    write(node.payload, full, index, &mut tmp);
+    if tmp.full { out.full = true; return; }
+    let mut i = 0usize;
+    while i < tmp.len { out.byte(tmp.bytes[i]); i += 1; }
+}

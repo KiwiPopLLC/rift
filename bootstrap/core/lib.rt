@@ -49,3 +49,21 @@ impl<'a> RefStr<'a> {
 pub enum Option<T> { None, Some(T) }
 
 pub mod any;
+pub mod mem {
+    #[intrinsic = "size_of"]
+    pub fn size_of<T>() -> usize;
+    #[intrinsic = "align_of"]
+    pub fn align_of<T>() -> usize;
+    #[intrinsic = "addr"]
+    pub fn addr<T>(pointer: *const T) -> usize;
+    #[intrinsic = "map_pages"]
+    pub unsafe fn map_pages(bytes: usize) -> *mut u8;
+    #[intrinsic = "unmap_pages"]
+    pub unsafe fn unmap_pages(start: *mut u8, bytes: usize);
+    #[intrinsic = "drop_in_place"]
+    pub unsafe fn drop_in_place<T: Drop>(target: *mut T);
+    #[intrinsic = "load"]
+    pub unsafe fn load<T>(source: *const T) -> T;
+    #[intrinsic = "store"]
+    pub unsafe fn store<T>(target: *mut T, value: T);
+}

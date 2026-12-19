@@ -1,6 +1,8 @@
 //! Typed error context with bounded rendering. A caller can inspect
 //! causes before or after formatting them.
 
+pub mod boxed;
+pub use boxed::BoxError;
 mod macros;
 pub mod downcast;
 pub use downcast::{Downcast, Mismatch};

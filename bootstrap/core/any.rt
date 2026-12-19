@@ -67,3 +67,13 @@ pub fn project<E, A: Any, B: Any>(owner: E, take: fn(E) -> Result<A, E>) -> Resu
         Err(original) => Err(original),
     }
 }
+
+#[derive(Copy)]
+pub struct TypeId(NonNull<()>);
+impl TypeId {
+    pub fn of<T: Any>() -> Self { TypeId(table_of::<T>()) }
+    pub fn is<T: Any>(&self) -> bool {
+        // Private field and constructor guarantee matching witness kinds.
+        unsafe { is_same(self.0, table_of::<T>()) }
+    }
+}

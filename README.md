@@ -439,3 +439,35 @@ is included automatically. Byte-array context uses `Field` and remains
 transparent to lookup. For a non-static typed label or borrowed message,
 use the concrete wrapper's fields or `into_parts()` instead of dynamic
 lookup. Rendering and direct access still work with borrowed data.
+
+## Returning unrelated errors
+
+Use `BoxError` when a single return type must cover several unrelated
+owned reports. The ordinary `Error<E>` path still needs no heap storage.
+
+```rattle
+fn failure(network: bool) -> Result<rift::BoxError, isize> {
+    if network { rift::BoxError::new(-111isize) }
+    else { rift::BoxError::new(rift::ParseIntError::Empty) }
+}
+```
+
+`BoxError::new` and its consuming `context` require static reports with
+`Drop`. Each call maps a page-rounded block on Linux and consumes its
+inputs even on failure (-12 for allocation failure, -75 for unsupported
+size or alignment). Destruction walks the list iteratively. Recovery
+searches from the outermost label inward using compiler type identity.
+A failed owned downcast returns the original box. A successful one
+releases the rest of the chain. Use `Error::from_boxed` to wrap the box
+with the typed API.
+
+As in [anyhow's boxed conversions](https://docs.rs/anyhow/latest/anyhow/struct.Error.html),
+`into_boxed_dyn_error` hides the concrete error from downcasts while
+`reallocate_into_boxed_dyn_error_without_backtrace` keeps it accessible.
+Both allocate here. Rift has no backtrace capture or Send/Sync guarantee.
+A preassembled report contributes its source frames to display and
+iteration, but only explicitly boxed values and labels have identity
+witnesses for recovery. Attach labels after boxing for individual access.
+`root_cause()` returns a frame or `End` for an empty custom report.
+Each boxed value has 4096 bytes of rendering scratch space, in addition
+to the caller's output bound. Overflow leaves the destination unchanged.
