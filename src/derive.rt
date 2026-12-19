@@ -10,6 +10,9 @@ pub trait Source {
     fn borrow_mut(&mut self) -> Result<&mut Self::Inner, crate::Mismatch>;
     fn extract(self) -> Result<Self::Inner, Self>;
 
+    fn source_origin(&self) -> core::Option<&crate::Location> {
+        match self.borrow() { Ok(v) => v.origin(), Err(_) => core::Option::None }
+    }
     fn source_depth(&self) -> usize {
         match self.borrow() { Ok(v) => v.depth(), Err(_) => 0 }
     }
@@ -205,6 +208,8 @@ macro_rules! error_enum {
     (@select [$($action:tt)*] [$($cause:ident)?] ([] $field:ident $copy:ident) $($tail:tt)*) => {
         $crate::error_enum!(@select [$($action)*] [$($cause)?] $($tail)*)
     };
+    (@select [origin] [$cause:ident]) => { $crate::derive::Source::source_origin($cause) };
+    (@select [origin] []) => { core::Option::None };
     (@select [lookup $i:ident (transparent)] [$cause:ident]) => {
         $crate::downcast::Lookup::report($cause, $i)
     };
@@ -315,6 +320,14 @@ macro_rules! error_enum {
                 $crate::derive::describe_frames(self, out);
             }
 
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                match self {
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [origin] [$($marker)?]
+                            $($( ([$($tag)?] $arg $arg) )+)? $($( ([$($attr)?] $field $field) )*)?)
+                    },)*
+                }
+            }
             fn depth(&self) -> usize {
                 match self {
                     $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
@@ -354,6 +367,7 @@ macro_rules! Error {
                 $crate::Report::describe(&self.0, out);
             }
 
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
             fn depth(&self) -> usize { $crate::Report::depth(&self.0) }
 
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
@@ -386,6 +400,11 @@ macro_rules! Error {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 match self {
                     $($name::$variant(source) => $crate::Report::describe(source, out),)*
+                }
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                match self {
+                    $($name::$variant(source) => $crate::Report::origin(source),)*
                 }
             }
             fn depth(&self) -> usize {
@@ -442,6 +461,10 @@ macro_rules! error_struct {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let cause = &self.0;
+                $crate::derive::Source::source_origin(cause)
+            }
             fn depth(&self) -> usize {
                 let cause = &self.0;
                 $crate::error_depth!(($($parts)*) cause)
@@ -477,6 +500,10 @@ macro_rules! error_struct {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let $name($($field),+) = self;
+                $crate::error_enum!(@select [origin] [] $(($attr $field $field))+)
+            }
             fn depth(&self) -> usize {
                 let $name($($field),+) = self;
                 $crate::error_enum!(@select [depth ($pattern)] [] $(($attr $field $field))+)
@@ -506,6 +533,10 @@ macro_rules! error_struct {
 
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [origin] [] $(([$($attr)?] $field $field))+)
             }
             fn depth(&self) -> usize {
                 let $name { $($field,)+ } = self;

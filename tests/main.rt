@@ -1,3 +1,4 @@
+mod origin;
 mod optional;
 mod boxed;
 mod named;
@@ -18,6 +19,7 @@ fn matches<const N: usize, const M: usize>(actual: &[u8; N], len: usize, expecte
 }
 
 fn main() -> u8 {
+    let diagnostics = origin::run(); if diagnostics != 0 { return diagnostics; }
     let opt = optional::run(); if opt != 0 { return opt; }
     let code = boxed::run();
     if code != 0 { return code; }

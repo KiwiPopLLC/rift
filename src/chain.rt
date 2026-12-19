@@ -12,16 +12,26 @@ pub trait RootCause {
 #[derive(Drop)]
 pub struct Error<E> {
     inner: E,
+    diagnostics: crate::backtrace::Diagnostics,
 }
 
 impl<E> Error<E> {
-    pub fn new(inner: E) -> Error<E> { Error { inner } }
+    pub fn new(inner: E) -> Error<E> { Error { inner, diagnostics: crate::backtrace::Diagnostics::new() } }
+    pub(crate) fn diagnostics(&self) -> crate::backtrace::Diagnostics { self.diagnostics }
+    pub(crate) fn restore(inner: E, diagnostics: crate::backtrace::Diagnostics) -> Self {
+        Error { inner, diagnostics }
+    }
+    pub fn backtrace(&self) -> &crate::Backtrace { &self.diagnostics.trace }
+    pub fn with_origin(mut self, location: crate::Location) -> Self {
+        self.diagnostics.record(location);
+        self
+    }
     pub fn as_ref(&self) -> &E { &self.inner }
     pub fn as_mut(&mut self) -> &mut E { &mut self.inner }
     pub fn into_inner(self) -> E { self.inner }
 
     pub fn context<C: ContextLabel<E>>(self, label: C) -> Error<C::Wrapped> {
-        Error::new(label.wrap(self.inner))
+        Error::restore(label.wrap(self.inner), self.diagnostics)
     }
 }
 
@@ -67,6 +77,7 @@ impl<'a, E, const M: usize> Field<'a, E, M> {
 }
 
 impl<E: Report> Report for Error<E> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { self.inner.describe(out); }
     fn depth(&self) -> usize { self.inner.depth() }
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
@@ -81,6 +92,13 @@ impl<E: Report> Report for Error<E> {
 }
 
 impl<E: Report> Error<E> {
+    pub fn origin(&self) -> core::Option<&crate::Location> {
+        match self.inner.origin() {
+            core::Option::Some(location) => core::Option::Some(location),
+            core::Option::None => self.diagnostics.origin(),
+        }
+    }
+
     pub fn source(&self) -> core::Option<Frame<'_, E>> {
         if self.inner.depth() < 2 { return core::Option::None; }
         core::Option::Some(Frame { source: &self.inner, index: 1 })
@@ -236,6 +254,7 @@ impl<C, E: RootCause> RootCause for ContextError<C, E> {
 }
 
 impl<C: Report, E: Report> Report for ContextError<C, E> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.cause.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         self.context.describe(out);
         out.text(b": ");
@@ -260,7 +279,7 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
 
 impl<E> Error<E> {
     pub fn context_owned<C: Report>(self, context: C) -> Error<ContextError<C, E>> {
-        Error::new(ContextError { context, cause: self.inner })
+        Error::restore(ContextError { context, cause: self.inner }, self.diagnostics)
     }
 }
 

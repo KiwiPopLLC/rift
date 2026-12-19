@@ -27,6 +27,7 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn origin(&self) -> core::Option<&crate::Location> { (**self).origin() }
     fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
         E::frame_ref::<T>(*self, index)
     }

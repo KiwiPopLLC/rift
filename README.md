@@ -467,6 +467,25 @@ transparent to lookup. For a non-static typed label or borrowed message,
 use the concrete wrapper's fields or `into_parts()` instead of dynamic
 lookup. Rendering and direct access still work with borrowed data.
 
+## Finding where an error began
+
+Call `error.origin()` on a reportable `Error` or a `BoxError` to borrow
+the first known `Location`. The `anyhow!`, `format_err!`, `ensure!`,
+`bail!` and `with_context!` macros record their outer call site. Use
+`Error::new(cause).with_origin(rift::location!())` to opt in at a
+constructor. A plain constructor has no call site of its own.
+
+A location displays as `file:line:column`. Its accessors expose the
+compiler's file and module paths and one-based line and column. Context,
+generated source wrappers, failed downcasts and both box conversions
+preserve the original site. Custom wrappers can forward `Report::origin`.
+Only format the location explicitly if build paths are safe to disclose.
+
+Both error types expose `backtrace()`. As in Rattle's standard library,
+`Backtrace::capture()` reports `BacktraceStatus::Disabled` regardless of
+the environment. Forced capture reports `Unsupported`. There are no
+stack frames. Error display and debug output stay unchanged.
+
 ## Returning unrelated errors
 
 Use `BoxError` when a single return type must cover several unrelated

@@ -21,6 +21,12 @@ transparent wrappers. Nested source frames support shared downcasts through
 `Report::project_frame`. Mutable and owned box downcasts only reach values
 stored individually.
 
+[Diagnostic tests](tests/origin.rt) cover the disabled backtrace API,
+macro call sites, optional sources, contexts, failed downcasts and boxing.
+With `RUST_LIB_BACKTRACE=0`, Rust anyhow also reports a disabled backtrace
+after adding context and failing a downcast. The separate origin accessor
+is specific to Rift.
+
 ## Remaining differences
 
 * Typed wrappers expose their source types. Type-erased boxes use mapped

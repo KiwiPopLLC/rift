@@ -1,10 +1,25 @@
 //! Early return and lazy context. Labels are byte arrays borrowed by the error.
 #[macro_export]
+macro_rules! file { () => { builtin # file }; }
+#[macro_export]
+macro_rules! line { () => { builtin # line }; }
+#[macro_export]
+macro_rules! column { () => { builtin # column }; }
+#[macro_export]
+macro_rules! module_path { () => { builtin # module_path }; }
+
+#[macro_export]
+macro_rules! location {
+    () => { $crate::Location::new($crate::file!(), $crate::line!(),
+        $crate::column!(), $crate::module_path!()) };
+}
+
+#[macro_export]
 macro_rules! anyhow {
     ($pattern:expr, $($arg:tt)+) => {
-        $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+)))
+        $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+))).with_origin($crate::location!())
     };
-    ($message:expr $(,)?) => { $crate::chain::into_error($message) };
+    ($message:expr $(,)?) => { $crate::chain::into_error($message).with_origin($crate::location!()) };
 }
 
 /// The same message, formatting and typed conversions as anyhow!.
@@ -16,7 +31,7 @@ macro_rules! format_err {
 #[macro_export]
 macro_rules! bail {
     ($pattern:expr, $($arg:tt)+) => { return Err($crate::anyhow!($pattern, $($arg)+)) };
-    ($message:expr $(,)?) => { return Err($crate::chain::into_error($message)) };
+    ($message:expr $(,)?) => { return Err($crate::anyhow!($message)) };
 }
 
 #[macro_export]
@@ -26,12 +41,12 @@ macro_rules! ensure {
         if actual $op expected {} else {
             return Err($crate::Error::new($crate::Condition::comparison(
                 core::stringify!($($left)+ $op $($right)+), &actual, &expected
-            )));
+            )).with_origin($crate::location!()));
         }
     }};
     (@plain $condition:expr $(,)?) => {
         if $condition {} else {
-            return Err($crate::Error::new($crate::Condition::new(core::stringify!($condition))));
+            return Err($crate::Error::new($crate::Condition::new(core::stringify!($condition))).with_origin($crate::location!()));
         }
     };
     // Groups are single token trees. Search only at the top level and
@@ -114,13 +129,13 @@ macro_rules! with_context {
             Ok(value) => Ok(value),
             Err(source) => Err($crate::Error::new(source).context_owned(
                 $crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+))
-            )),
+            ).with_origin($crate::location!())),
         }
     };
     ($result:expr, $message:expr) => {
         match $result {
             Ok(value) => Ok(value),
-            Err(source) => Err($crate::Error::new(source).context($message)),
+            Err(source) => Err($crate::Error::new(source).context($message).with_origin($crate::location!())),
         }
     };
 }
@@ -152,6 +167,7 @@ macro_rules! error {
 
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
             $crate::leaf_frame!(@wrapper this index {
                 $crate::downcast::Lookup::report(&this.0, index - 1)
             });
@@ -175,6 +191,7 @@ macro_rules! error {
 
         $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
             $crate::leaf_frame!(@wrapper this index {
                 $crate::downcast::Lookup::report(&this.0, index)
             });

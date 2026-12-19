@@ -1,6 +1,8 @@
 //! Typed error context with bounded rendering. A caller can inspect
 //! causes before or after formatting them.
 
+pub mod backtrace;
+pub use backtrace::{Backtrace, BacktraceStatus, Location};
 pub mod boxed;
 pub use boxed::{BoxError, Projection};
 mod macros;
@@ -27,6 +29,8 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    fn origin(&self) -> core::Option<&crate::Location> { core::Option::None }
+
     /// Opt into scalar display flags in debug mode, as bool does.
     fn debug_as_display(&self) -> bool { false }
 
@@ -65,6 +69,7 @@ pub trait Report {
 }
 
 impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.cause.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         out.text(self.name);
         out.text(b": ");

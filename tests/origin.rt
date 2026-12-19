@@ -1,0 +1,96 @@
+use rift::{Backtrace, BacktraceStatus, Error, Report, Context};
+
+rift::error_struct! {
+    #[error(transparent)]
+    struct Wrapped(Error<&'static str>);
+}
+rift::error_enum! {
+    enum Application {
+        #[error(b"request {id}")]
+        Request { id: u32, source: core::Option<Wrapped> },
+    }
+}
+
+fn at<E: Report>(error: &E, line: u32) -> bool {
+    match error.origin() {
+        core::Option::Some(site) => site.line() == line && site.column() > 0
+            && site.file().len() == rift::file!().len()
+            && site.module_path().len() == rift::module_path!().len(),
+        _ => false,
+    }
+}
+
+fn check(expected: &mut u32, pass: bool) -> Result<(), Error<rift::Condition>> {
+    *expected = rift::line!() + 1;
+    rift::ensure!(pass);
+    *expected = rift::line!() + 1;
+    rift::ensure!(2u32 < 1u32);
+    Ok(())
+}
+
+fn fail(expected: &mut u32, custom: bool) -> Result<(), Error<rift::Text<'static, 3>>> {
+    *expected = rift::line!() + 1;
+    rift::ensure!(!custom, b"bad");
+    *expected = rift::line!() + 1;
+    rift::bail!(b"bad")
+}
+
+pub fn run() -> u8 {
+    let plain = Error::new(false);
+    if let core::Option::Some(_) = plain.origin() { return 1; }
+    match plain.backtrace().status() { BacktraceStatus::Disabled => {}, _ => return 2 }
+    let msg = match rift::format!(64, b"{} {:?}", plain.backtrace(), plain.backtrace()) {
+        Ok(m) => m, _ => return 23,
+    };
+    if !crate::matches(msg.bytes(), msg.len(), b"disabled backtrace <disabled>") { return 24; }
+    let location = rift::Location::new("main.rt", 12, 5, "app");
+    let msg = match rift::format!(32, b"{}", location) { Ok(m) => m, _ => return 25 };
+    if !crate::matches(msg.bytes(), msg.len(), b"main.rt:12:5") { return 26; }
+    let forced = Backtrace::force_capture();
+    match forced.status() { BacktraceStatus::Unsupported => {}, _ => return 3 }
+    let mut out = [0u8; 80];
+    match rift::render(&forced, &mut out) {
+        Ok(n) => if !crate::matches(&out, n, b"unsupported backtrace") { return 4; },
+        _ => return 5,
+    }
+    let mut expected = 0u32;
+    let mut i = 0usize;
+    while i < 2 {
+        match check(&mut expected, i == 0) {
+            Err(e) => if !at(&e, expected) { return 6; }, _ => return 7,
+        }
+        match fail(&mut expected, i == 0) {
+            Err(e) => if !at(&e, expected) { return 8; }, _ => return 9,
+        }
+        let line = rift::line!() + 1;
+        let e = rift::format_err!(b"code {}", i);
+        if !at(&e, line) { return 10; }
+        let wrapped = rift::anyhow!(e).context(b"read").context_owned(7u32);
+        if !at(&wrapped, line) { return 11; }
+        let boxed = if i == 0 { wrapped.into_boxed_dyn_error() }
+            else { wrapped.reallocate_into_boxed_dyn_error_without_backtrace() };
+        let value = match boxed { Ok(b) => b, Err(_) => return 12 };
+        let outer = match value.context(true) { Ok(b) => Error::from_boxed(b), Err(_) => return 13 };
+        let kept = match outer.downcast::<u64>() { Err(e) => e, Ok(_) => return 14 };
+        if !at(&kept, line) { return 15; }
+        let result: Result<(), _> = Err(kept);
+        match result.context(b"try") {
+            Err(e) => if !at(&e, line) { return 16; }, _ => return 17,
+        }
+        i += 1;
+    }
+    let line = rift::line!() + 1;
+    let e = rift::anyhow!("oh no!");
+    match e.origin() {
+        core::Option::Some(site) => if site.line() != line || site.column() != 13 { return 18; },
+        _ => return 19,
+    }
+    let source = core::Option::Some(Wrapped(e));
+    let application = Application::Request { id: 12, source };
+    if !at(&application, line) { return 22; }
+    let result: Result<(), _> = Err(application);
+    match rift::with_context!(result, b"check") {
+        Err(e) => if !at(&e, line) { return 20; }, _ => return 21,
+    }
+    0
+}

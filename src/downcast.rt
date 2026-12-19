@@ -26,9 +26,10 @@ impl<E> Error<E> {
     }
 
     pub fn downcast<T>(self) -> Result<T, Error<E>> where E: Downcast<T> {
+        let diagnostics = self.diagnostics();
         match <E as Downcast<T>>::take(self.into_inner()) {
             Ok(value) => Ok(value),
-            Err(original) => Err(Error::new(original)),
+            Err(original) => Err(Error::restore(original, diagnostics)),
         }
     }
 }
@@ -92,8 +93,9 @@ impl<T, E: ContextSource<T>> ContextSource<T> for Error<E> {
     fn find_ref(&self) -> Result<&T, Mismatch> { self.as_ref().find_ref() }
     fn find_mut(&mut self) -> Result<&mut T, Mismatch> { self.as_mut().find_mut() }
     fn extract(self) -> Result<T, Self> {
+        let diagnostics = self.diagnostics();
         match self.into_inner().extract() {
-            Ok(v) => Ok(v), Err(e) => Err(Error::new(e)),
+            Ok(v) => Ok(v), Err(e) => Err(Error::restore(e, diagnostics)),
         }
     }
 }

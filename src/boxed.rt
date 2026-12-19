@@ -32,6 +32,7 @@ pub struct BoxError { head: *mut Node }
 struct Block<E> { header: Node, value: E }
 
 struct Node {
+    diagnostics: crate::backtrace::Diagnostics,
     next: *mut Node,
     base: *mut u8,
     bytes: usize,
@@ -70,7 +71,8 @@ fn depth<E: Report>(p: *mut u8) -> usize {
     unsafe { (&*(p as *const E)).depth() }
 }
 
-fn allocate<E: Any + Report + Drop>(value: E, next: *mut Node, exposed: bool) -> Result<*mut Node, isize> {
+fn allocate<E: Any + Report + Drop>(value: E, next: *mut Node, exposed: bool,
+    diagnostics: crate::backtrace::Diagnostics) -> Result<*mut Node, isize> {
     let size = mem::size_of::<Block<E>>();
     if size > 18446744073709547520 || mem::align_of::<Block<E>>() > 4096 {
         return Err(-75);
@@ -83,6 +85,7 @@ fn allocate<E: Any + Report + Drop>(value: E, next: *mut Node, exposed: bool) ->
     // concrete layout, without assuming header or value comes first.
     let payload = unsafe { &raw mut (*ptr).value } as *mut u8;
     let header = Node {
+        diagnostics,
         next, base, bytes, payload, exposed, id: TypeId::of::<E>(),
         destroy: destroy::<E>, describe: describe::<E>, depth: depth::<E>, project: project::<E>,
     };
@@ -110,17 +113,26 @@ impl Drop for BoxError {
 }
 
 impl BoxError {
-    fn wrap<E: Any + Report + Drop>(value: E, exposed: bool) -> Result<Self, isize> {
-        let head = match allocate(value, 0 as *mut Node, exposed) { Ok(p) => p, Err(code) => return Err(code) };
+    fn diagnostics(&self) -> &crate::backtrace::Diagnostics {
+        // Every live box owns a non-null head for the duration of this borrow.
+        unsafe { &(*self.head).diagnostics }
+    }
+    pub fn backtrace(&self) -> &crate::Backtrace { &self.diagnostics().trace }
+    pub fn origin(&self) -> core::Option<&crate::Location> { self.diagnostics().origin() }
+
+    fn wrap<E: Any + Report + Drop>(value: E, exposed: bool,
+        mut diagnostics: crate::backtrace::Diagnostics) -> Result<Self, isize> {
+        if let core::Option::Some(location) = value.origin() { diagnostics.site = crate::backtrace::Site::Known(*location); }
+        let head = match allocate(value, 0 as *mut Node, exposed, diagnostics) { Ok(p) => p, Err(code) => return Err(code) };
         Ok(BoxError { head })
     }
 
     pub fn new<E: Any + Report + Drop>(value: E) -> Result<Self, isize> {
-        Self::wrap(value, true)
+        Self::wrap(value, true, crate::backtrace::Diagnostics::new())
     }
 
     pub fn context<C: Any + Report + Drop>(mut self, label: C) -> Result<Self, isize> {
-        let head = match allocate(label, self.head, true) { Ok(p) => p, Err(code) => return Err(code) };
+        let head = match allocate(label, self.head, true, *self.diagnostics()) { Ok(p) => p, Err(code) => return Err(code) };
         self.head = head;
         Ok(self)
     }
@@ -197,15 +209,19 @@ impl Error<BoxError> {
 
 impl<E: Any + Report + Drop> Error<E> {
     pub fn into_boxed_dyn_error(self) -> Result<BoxError, isize> {
-        BoxError::wrap(self.into_inner(), false)
+        let diagnostics = self.diagnostics();
+        BoxError::wrap(self.into_inner(), false, diagnostics)
     }
 
     pub fn reallocate_into_boxed_dyn_error_without_backtrace(self) -> Result<BoxError, isize> {
-        BoxError::new(self.into_inner())
+        let mut diagnostics = self.diagnostics();
+        diagnostics.trace = crate::Backtrace::disabled();
+        BoxError::wrap(self.into_inner(), true, diagnostics)
     }
 }
 
 impl Report for BoxError {
+    fn origin(&self) -> core::Option<&crate::Location> { self.origin() }
     fn depth(&self) -> usize {
         let mut p = self.head;
         let mut labels = 0usize;
