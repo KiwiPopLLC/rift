@@ -81,12 +81,20 @@ pub fn anyhow<'a, const M: usize>(bytes: &'a [u8; M]) -> Error<Text<'a, M>> {
     Error::msg(bytes)
 }
 
-/// Import Context for the Result extension. Lazy labels use with_context!.
+/// Lazy context is evaluated only on failure.
 pub trait Context<T, E> {
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<ContextError<C, E>>>;
     fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>>;
 }
 
 impl<T, E> Context<T, E> for Result<T, E> {
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<ContextError<C, E>>> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(source) => Err(Error::new(source).context_owned(make())),
+        }
+    }
+
     fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>> {
         match self {
             Ok(value) => Ok(value),
@@ -168,5 +176,26 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
 impl<E> Error<E> {
     pub fn context_owned<C: Report>(self, context: C) -> Error<ContextError<C, E>> {
         Error::new(ContextError { context, cause: self.inner })
+    }
+}
+
+pub trait OptionContext<T> {
+    fn context<C: Report + Drop>(self, label: C) -> Result<T, Error<C>>;
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<C>>;
+}
+
+impl<T> OptionContext<T> for core::Option<T> {
+    fn context<C: Report + Drop>(self, label: C) -> Result<T, Error<C>> {
+        match self {
+            core::Option::Some(value) => Ok(value),
+            core::Option::None => Err(Error::new(label)),
+        }
+    }
+
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<C>> {
+        match self {
+            core::Option::Some(value) => Ok(value),
+            core::Option::None => Err(Error::new(make())),
+        }
     }
 }

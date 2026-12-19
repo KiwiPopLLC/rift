@@ -1,4 +1,4 @@
-use rift::{Report, Error, Text, Context, ParseIntError, render, parse_u32, Message};
+use rift::{OptionContext, Report, Error, Text, Context, ParseIntError, render, parse_u32, Message};
 
 fn equal<E: Report, const M: usize>(error: &E, expected: &[u8; M]) -> bool {
     let mut rendered = [0u8; 80];
@@ -23,6 +23,7 @@ fn expensive(n: &mut u32) -> &'static [u8; 4] {
     b"test"
 }
 
+#[derive(Drop)]
 struct Status { code: usize }
 impl Report for Status {
     fn describe<const N: usize>(&self, output: &mut Message<N>) {
@@ -31,7 +32,18 @@ impl Report for Status {
     }
 }
 
+fn offline() -> Status { Status { code: 503 } }
+
 pub fn check_chain() -> u8 {
+    let missing: core::Option<u32> = core::Option::None;
+    match missing.with_context(offline) {
+        Err(e) => if !equal(&e, b"HTTP 503") { return 210; }, _ => return 211,
+    }
+    match core::Option::Some(7u32).context(b"missing") { Ok(7) => {}, _ => return 212 }
+    match parse_u32(b"x").with_context(offline) {
+        Err(e) => if !equal(&e, b"HTTP 503: expected a decimal digit at byte 0") { return 213; },
+        _ => return 214,
+    }
     let error = match parse_u32(b"x8").context(b"port") {
         Err(e) => e.context(b"server"),
         Ok(_) => return 20,
