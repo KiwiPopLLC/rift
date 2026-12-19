@@ -4,13 +4,13 @@ macro_rules! anyhow {
     ($pattern:expr, $($arg:tt)+) => {
         $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+)))
     };
-    ($message:expr) => { $crate::anyhow($message) };
+    ($message:expr $(,)?) => { $crate::chain::into_error($message) };
 }
 
 #[macro_export]
 macro_rules! bail {
     ($pattern:expr, $($arg:tt)+) => { return Err($crate::anyhow!($pattern, $($arg)+)) };
-    ($message:expr) => { return Err($crate::anyhow($message)) };
+    ($message:expr $(,)?) => { return Err($crate::chain::into_error($message)) };
 }
 
 #[macro_export]
@@ -80,6 +80,7 @@ macro_rules! error {
         pub struct $name {}
         $crate::downcast!($name);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 out.text($label);
@@ -94,6 +95,7 @@ macro_rules! error {
     ($name:ident, $source:ty, $label:expr) => {
         $crate::source_error!($name, $source);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 out.text($label);
@@ -112,6 +114,7 @@ macro_rules! error {
     (transparent $name:ident, $source:ty) => {
         $crate::source_error!($name, $source);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::Report::describe(&self.0, out);

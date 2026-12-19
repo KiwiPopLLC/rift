@@ -248,3 +248,13 @@ Cloning `Chain` copies the current traversal position without copying the errors
 `render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
 
 Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Comparisons of an identifier with a literal require `Report` for that operand type and include both values when the detail fits 96 bytes. Complex expressions are evaluated once and report the expression alone.
+
+### Passing a typed cause to a macro
+
+Single-expression `anyhow!` and `bail!` accept borrowed byte messages,
+owned messages, existing Rift errors, and causes declared with Rift's
+error macros. Passing an existing error preserves its context chain.
+For a custom cause implementing `Report`, use
+`rift::impl_into_error!(MyCause)` or implement `IntoError` directly.
+The resulting `Error<E>` retains its concrete cause type. Downcasts
+remain restricted to declared source paths.

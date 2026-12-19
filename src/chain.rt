@@ -259,3 +259,42 @@ impl RootCause for Condition {
     type Root = Condition;
     fn root_cause(&self) -> &Condition { self }
 }
+
+/// Conversion used by single-expression anyhow! and bail! calls.
+pub trait IntoError {
+    type Cause;
+    fn into_error(self) -> Error<Self::Cause>;
+}
+
+pub fn into_error<T: IntoError>(value: T) -> Error<T::Cause> {
+    value.into_error()
+}
+
+impl<'a, const M: usize> IntoError for &'a [u8; M] {
+    type Cause = Text<'a, M>;
+    fn into_error(self) -> Error<Self::Cause> { Error::msg(self) }
+}
+
+impl<E> IntoError for Error<E> {
+    type Cause = E;
+    fn into_error(self) -> Error<E> { self }
+}
+
+impl<const N: usize> IntoError for crate::Owned<N> {
+    type Cause = crate::Owned<N>;
+    fn into_error(self) -> Error<Self::Cause> { Error::new(self) }
+}
+
+#[macro_export]
+macro_rules! impl_into_error {
+    ($ty:ty) => {
+        impl $crate::IntoError for $ty {
+            type Cause = $ty;
+            fn into_error(self) -> $crate::Error<Self::Cause> { $crate::Error::new(self) }
+        }
+    };
+}
+
+crate::impl_into_error!(crate::ParseIntError);
+crate::impl_into_error!(Condition);
+crate::impl_into_error!(crate::Formatted);
