@@ -36,8 +36,16 @@ fn offline() -> Status { Status { code: 503 } }
 
 pub fn check_chain() -> u8 {
     let mut n = 0u32;
-    if let Ok(_) = once(&mut n) { return 230; }
+    match once(&mut n) { Err(e) => if !equal(&e, b"Condition failed: `inc(n) >= 2` (1 vs 2)") { return 234; }, _ => return 230 }
+    match difference(15, 3) { Err(e) => if !equal(&e, b"Condition failed: `a - b <= 10` (12 vs 10)") { return 235; }, _ => return 236 }
+    match pair(3, 5) { Err(e) => if !equal(&e, b"Condition failed: `a == b` (3 vs 5)") { return 237; }, _ => return 238 }
+    match logic(15, 3) { Err(e) => if !equal(&e, b"Condition failed: `a <= b || a - b <= 10`") { return 239; }, _ => return 240 }
     if n != 1 { return 231; }
+    if let Err(_) = once(&mut n) { return 241; }
+    if n != 2 { return 242; }
+    match indirect(&1i32) { Err(e) => if !equal(&e, b"Condition failed: `*x == 2` (1 vs 2)") { return 243; }, _ => return 244 }
+    match explicit(&mut n) { Err(e) => if !equal(&e, b"fail") { return 245; }, _ => return 246 }
+    if n != 3 { return 247; }
     match limit(5) { Err(e) => if !equal(&e, b"Condition failed: `count <= 3` (5 vs 3)") { return 232; }, _ => return 233 }
     if let Err(_) = valid(true) { return 225; }
     match valid(false) { Err(e) => if !equal(&e, b"Condition failed: `flag`") { return 226; }, _ => return 227 }
@@ -147,5 +155,30 @@ fn once(n: &mut u32) -> Result<(), Error<rift::Condition>> {
 
 fn limit(count: u32) -> Result<(), Error<rift::Condition>> {
     rift::ensure!(count <= 3);
+    Ok(())
+}
+
+fn difference(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a - b <= 10);
+    Ok(())
+}
+
+fn pair(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a == b);
+    Ok(())
+}
+
+fn logic(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a <= b || a - b <= 10);
+    Ok(())
+}
+
+fn indirect(x: &i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(*x == 2);
+    Ok(())
+}
+
+fn explicit(n: &mut u32) -> Result<(), Error<Text<'static, 4>>> {
+    rift::ensure!(inc(n) == 2, b"fail",);
     Ok(())
 }
