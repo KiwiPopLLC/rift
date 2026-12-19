@@ -106,6 +106,10 @@ impl<T, E> Context<T, E> for Result<T, E> {
 #[derive(Drop)]
 pub struct Frame<'a, E> { source: &'a E, index: usize }
 
+impl<'a, E: Report> Frame<'a, E> {
+    pub fn first(source: &'a E) -> Self { Frame { source, index: 0 } }
+}
+
 impl<'a, E: Report> Report for Frame<'a, E> {
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         self.source.describe_at(self.index, out);

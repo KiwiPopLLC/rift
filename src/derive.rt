@@ -45,6 +45,19 @@ macro_rules! error_depth {
 
 #[macro_export]
 macro_rules! error_frame {
+    ($out:ident, $i:ident, (transparent) $cause:ident { $($field:ident),* }) => {
+        $crate::Report::describe_at($cause, $i, $out);
+    };
+    ($out:ident, $i:ident, ($($parts:tt)*) $cause:ident { $($field:ident),* }) => {
+        if $i == 0 {
+            // Display interpolates only the source's first frame. Walking the
+            // chain below still visits every nested cause independently.
+            let $cause = $crate::Frame::first($cause);
+            $crate::error_frame!($out, $i, ($($parts)*) { $($field),* });
+        } else {
+            $crate::Report::describe_at($cause, $i - 1, $out);
+        }
+    };
     ($out:ident, $i:ident, ($pattern:literal) { $($field:ident),+ }) => {
         if $i == 0 { $out.fields($pattern, $crate::arguments!($($field = $field),+)); }
     };
@@ -56,8 +69,7 @@ macro_rules! error_frame {
     };
     ($out:ident, $i:ident, ($pattern:literal) $cause:ident) => {
         if $i == 0 {
-            let source = $crate::Error::new($cause);
-            $out.fields($pattern, $crate::arguments!(source.display()));
+            $out.fields($pattern, $crate::arguments!($crate::Frame::first($cause)));
         } else {
             $crate::Report::describe_at($cause, $i - 1, $out);
         }
@@ -73,11 +85,35 @@ macro_rules! error_frame {
 
 #[macro_export]
 macro_rules! error_enum {
+    (@invalid $message:literal) => { builtin # compile_error };
+    // Scan named fields once per expansion. Keep the original binding
+    // when recognizing a field named source. Only one cause is allowed.
+    (@select [$($action:tt)*] [] ([source] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [$field] $($tail)*)
+    };
+    (@select [$($action:tt)*] [] ([] source $field:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [$field] $($tail)*)
+    };
+    (@select [$($action:tt)*] [$cause:ident] ([] source $field:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@invalid "a variant may have only one source")
+    };
+    (@select [$($action:tt)*] [$cause:ident] ([source] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@invalid "a variant may have only one source")
+    };
+    (@select [$($action:tt)*] [$($cause:ident)?] ([] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [$($cause)?] $($tail)*)
+    };
+    (@select [depth ($($parts:tt)*)] [$($cause:ident)?]) => {
+        $crate::error_depth!(($($parts)*) $($cause)?)
+    };
+    (@select [frame $out:ident $i:ident ($($parts:tt)*) $({ $($field:ident),* })?] [$($cause:ident)?]) => {
+        $crate::error_frame!($out, $i, ($($parts)*) $($cause)? $({ $($field),* })?);
+    };
     ($visibility:vis enum $name:ident {
         $(
             #[error($($parts:tt)*)]
             $variant:ident $((#[$marker:ident] $source:ty))?
-                $({ $($field:ident: $ty:ty),* $(,)? })?
+                $({ $($(#[$attr:ident])? $field:ident: $ty:ty),* $(,)? })?
         ),+ $(,)?
     }) => {
         #[derive(Drop)]
@@ -95,7 +131,8 @@ macro_rules! error_enum {
             fn depth(&self) -> usize {
                 match self {
                     $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_depth!(($($parts)*) $($marker)?)
+                        $crate::error_enum!(@select [depth ($($parts)*)] [$($marker)?]
+                            $($( ([$($attr)?] $field $field) )*)?)
                     },)*
                 }
             }
@@ -103,7 +140,8 @@ macro_rules! error_enum {
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
                 match self {
                     $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_frame!(out, index, ($($parts)*) $($marker)? $({ $($field),* })?);
+                        $crate::error_enum!(@select [frame out index ($($parts)*) $({ $($field),* })?]
+                            [$($marker)?] $($( ([$($attr)?] $field $field) )*)?);
                     },)*
                 }
             }

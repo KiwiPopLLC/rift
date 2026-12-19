@@ -268,3 +268,11 @@ For a custom cause implementing `Report`, use
 `rift::impl_into_error!(MyCause)` or implement `IntoError` directly.
 The resulting `Error<E>` retains its concrete cause type. Downcasts
 remain restricted to declared source paths.
+
+A named variant in `error_enum!` can use one field named `source` or
+mark one differently named field with `#[source]`. For example,
+`Request { id: u32, source: ParseIntError }` adds the parse error to
+the chain even when the label only mentions the ID. Including
+`{source}` in the template renders the first source frame in that
+label. Named causes do not generate conversions. Use a tuple variant
+for `#[from]`. See [nested named sources](tests/derive.rt).
