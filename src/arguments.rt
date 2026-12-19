@@ -67,7 +67,7 @@ impl Key {
             }
             if *cursor < M && bytes[*cursor] != b'}' {
                 kind = bytes[*cursor];
-                if kind != b'x' && kind != b'X' && kind != b'o' && kind != b'b' {
+                if kind != b'x' && kind != b'X' && kind != b'o' && kind != b'b' && kind != b'?' {
                     return Err(invalid);
                 }
                 *cursor += 1;
@@ -79,9 +79,18 @@ impl Key {
     }
 
     fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
-        if self.kind == 0 && self.width == 0 && !self.zero && !self.alternate {
-            value.describe(out);
-            return Ok(true);
+        if self.width == 0 && !self.zero {
+            if self.kind == 0 {
+                if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
+                return Ok(true);
+            }
+            if self.kind == b'?' {
+                value.describe_debug(out, self.alternate);
+                return Ok(true);
+            }
+        }
+        if self.kind == b'?' {
+            return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
         }
         let mut bits = match value.integer_bits() {
             core::Option::Some(bits) => bits,

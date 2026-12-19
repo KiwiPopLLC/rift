@@ -27,6 +27,9 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
+        E::describe_debug(*self, out, alternate);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { E::describe(*self, out); }
     fn integer_bits(&self) -> core::Option<u128> { E::integer_bits(*self) }
     fn depth(&self) -> usize { E::depth(*self) }
@@ -40,6 +43,7 @@ impl<const M: usize> Report for [u8; M] {
 }
 
 impl Report for bool {
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, _alternate: bool) { self.describe(out); }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.boolean(*self); }
 }
 
@@ -182,14 +186,19 @@ pub fn render_debug<E: Report, const N: usize>(
     error: &E, output: &mut [u8; N]
 ) -> Result<usize, TooSmall> {
     let mut out = Message::<N>::new();
+    debug_frames(error, &mut out);
+    out.copy_to(output)
+}
+
+pub(crate) fn debug_frames<E: Report, const N: usize>(error: &E, out: &mut Message<N>) {
     let depth = error.depth();
-    if depth > 0 { error.describe_at(0, &mut out); }
+    if depth > 0 { error.describe_at(0, out); }
     if depth > 1 { out.text(b"\n\nCaused by:"); }
     let mut i = 1usize;
     while i < depth {
         let mut line = Message::<N>::new();
         error.describe_at(i, &mut line);
-        if line.full { return Err(TooSmall {}); }
+        if line.full { out.full = true; return; }
         out.byte(10);
         if depth == 2 {
             out.text(b"    ");
@@ -210,8 +219,64 @@ pub fn render_debug<E: Report, const N: usize>(
             }
             j += 1;
         }
-        if out.full { return Err(TooSmall {}); }
+        if out.full { return; }
         i += 1;
     }
-    out.copy_to(output)
+}
+
+fn indent<const N: usize>(out: &mut Message<N>, depth: usize) {
+    let mut i = 0usize;
+    while i < depth && !out.full { out.text(b"    "); i += 1; }
+}
+
+fn quoted_frame<E: Report, const N: usize>(error: &E, index: usize, out: &mut Message<N>) {
+    let mut line = Message::<N>::new();
+    error.describe_at(index, &mut line);
+    if line.full { out.full = true; return; }
+    out.byte(34);
+    let mut i = 0usize;
+    while i < line.len {
+        let c = line.bytes[i];
+        match c {
+            0 => out.text(b"\\0"),
+            9 => out.text(b"\\t"),
+            10 => out.text(b"\\n"),
+            13 => out.text(b"\\r"),
+            34 => out.text(b"\\\""),
+            92 => out.text(b"\\\\"),
+            _ => if c < 32 || c == 127 {
+                out.text(b"\\u{");
+                out.hex(c as u64);
+                out.byte(125);
+            } else { out.byte(c); },
+        }
+        i += 1;
+    }
+    out.byte(34);
+}
+
+// A Report exposes display frames, so the innermost value uses quoted
+// display text even when its original type has a richer Rust Debug format.
+pub(crate) fn debug_tree<E: Report, const N: usize>(error: &E, out: &mut Message<N>) {
+    let depth = error.depth();
+    if depth == 0 { return; }
+    let mut i = 0usize;
+    while i < depth - 1 && !out.full {
+        out.text(b"Error {\n");
+        indent(out, i + 1);
+        out.text(b"context: ");
+        quoted_frame(error, i, out);
+        out.text(b",\n");
+        indent(out, i + 1);
+        out.text(b"source: ");
+        i += 1;
+    }
+    if out.full { return; }
+    quoted_frame(error, i, out);
+    while i > 0 && !out.full {
+        i -= 1;
+        out.text(b",\n");
+        indent(out, i);
+        out.byte(125);
+    }
 }

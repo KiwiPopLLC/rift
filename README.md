@@ -276,3 +276,15 @@ the chain even when the label only mentions the ID. Including
 `{source}` in the template renders the first source frame in that
 label. Named causes do not generate conversions. Use a tuple variant
 for `#[from]`. See [nested named sources](tests/derive.rt).
+
+### Formatting a report in a template
+
+For an error with context, `{}` now displays the outermost frame.
+Use `{:#}` to include the chain, which was the previous default for
+templates. Direct `render` still writes the full report. `{:?}` uses
+the multiline cause layout of `render_debug`. `{:#?}` writes nested
+context and source blocks with quoted display text, matching anyhow
+for string messages. Typed leaves use their display text by default
+because Rattle has no general Rust Debug implementation. Override
+`Report::describe_debug` to customize that representation.
+See [format examples](tests/named.rt).

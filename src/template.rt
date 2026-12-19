@@ -125,7 +125,7 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
             self.status = Err(FormatError { offset: M, kind: FormatErrorKind::ExtraArgument });
             return;
         }
-        value.describe(&mut self.output);
+        value.describe_at(0, &mut self.output);
         if self.output.full {
             self.status = Err(FormatError { offset: at, kind: FormatErrorKind::Capacity });
         }

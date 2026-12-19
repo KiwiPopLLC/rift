@@ -28,6 +28,8 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    let code = reports();
+    if code != 0 { return code; }
     if !matches(&Failure::Http { code: 42 }, b"HTTP 0x002a bits=00101010") { return 206; }
     match rift::format!(32, b"{:#X} {:08x} {:#o} {:04}", -2i8, 1234u16, 123u32, -2i32) {
         Ok(t) => if !matches(&t, b"0xFE 000004d2 0o173 -002") { return 207; },
@@ -92,6 +94,30 @@ pub fn run() -> u8 {
     incremental.argument(&true);
     match incremental.finish() {
         Ok(t) => if !matches(&t, b"{true}") { return 142; }, _ => return 143,
+    }
+    0
+}
+
+fn reports() -> u8 {
+    let e = rift::anyhow(b"empty").context(b"read\nconfig").context(b"start");
+    let msg = match rift::format!(128, b"{e}|{e:#}|{e:?}", e = &e) {
+        Ok(v) => v, _ => return 214,
+    };
+    if !matches(&msg, b"start|start: read\nconfig: empty|start\n\nCaused by:\n    0: read\n       config\n    1: empty") {
+        return 215;
+    }
+    let tree = match rift::format!(256, b"{:#?}", e) { Ok(v) => v, _ => return 216 };
+    let mut buf = [0u8; 256];
+    let n = match rift::render(&tree, &mut buf) { Ok(n) => n, _ => return 217 };
+    if !crate::matches(&buf, n,
+        b"Error {\n    context: \"start\",\n    source: Error {\n        context: \"read\\nconfig\",\n        source: \"empty\",\n    },\n}") {
+        return 218;
+    }
+    match rift::format!(8, b"at {:?}", e) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 3 }) => {}, _ => return 219,
+    }
+    match rift::format!(8, b"{:#?}", e) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 220,
     }
     0
 }

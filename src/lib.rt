@@ -27,6 +27,11 @@ pub fn field<'a, T, E, const N: usize>(
 pub trait Report {
     /// Original-width bits for non-decimal integer formats.
     fn integer_bits(&self) -> core::Option<u128> { core::Option::None }
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
+        if let core::Option::Some(_) = self.integer_bits() { self.describe(out); return; }
+        if alternate { crate::format::debug_tree(self, out); }
+        else { crate::format::debug_frames(self, out); }
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>);
 
     /// Leaf types inherit a single frame. Override both methods for wrappers.
