@@ -35,6 +35,13 @@ impl Report for Status {
 fn offline() -> Status { Status { code: 503 } }
 
 pub fn check_chain() -> u8 {
+    let mut n = 0u32;
+    if let Ok(_) = once(&mut n) { return 230; }
+    if n != 1 { return 231; }
+    match limit(5) { Err(e) => if !equal(&e, b"Condition failed: `count <= 3` (5 vs 3)") { return 232; }, _ => return 233 }
+    if let Err(_) = valid(true) { return 225; }
+    match valid(false) { Err(e) => if !equal(&e, b"Condition failed: `flag`") { return 226; }, _ => return 227 }
+    match positive(-1) { Err(e) => if !equal(&e, b"Condition failed: `n > 0` (-1 vs 0)") { return 228; }, _ => return 229 }
     let missing: core::Option<u32> = core::Option::None;
     match missing.with_context(offline) {
         Err(e) => if !equal(&e, b"HTTP 503") { return 210; }, _ => return 211,
@@ -116,4 +123,29 @@ pub fn declarations() -> u8 {
     let cause = app.into_inner().into_source().into_source();
     if !equal(&cause, b"setting absent") { return 55; }
     0
+}
+
+fn valid(flag: bool) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(flag);
+    Ok(())
+}
+
+fn positive(n: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(n > 0);
+    Ok(())
+}
+
+fn inc(n: &mut u32) -> u32 {
+    *n += 1;
+    *n
+}
+
+fn once(n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(inc(n) >= 2);
+    Ok(())
+}
+
+fn limit(count: u32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(count <= 3);
+    Ok(())
 }

@@ -15,6 +15,36 @@ macro_rules! bail {
 
 #[macro_export]
 macro_rules! ensure {
+    (@compare $left:ident $op:tt $right:literal) => {
+        if $left $op $right {} else {
+            return Err($crate::Error::new($crate::Condition::comparison(
+                core::stringify!($left $op $right), &$left, &$right
+            )));
+        }
+    };
+    ($left:ident == $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left == $right)
+    };
+    ($left:ident != $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left != $right)
+    };
+    ($left:ident >= $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left >= $right)
+    };
+    ($left:ident <= $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left <= $right)
+    };
+    ($left:ident > $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left > $right)
+    };
+    ($left:ident < $right:literal $(,)?) => {
+        $crate::ensure!(@compare $left < $right)
+    };
+    ($condition:expr $(,)?) => {
+        if $condition {} else {
+            return Err($crate::Error::new($crate::Condition::new(core::stringify!($condition))));
+        }
+    };
     ($condition:expr, $pattern:expr, $($arg:tt)+) => {
         if $condition {} else { $crate::bail!($pattern, $($arg)+) }
     };

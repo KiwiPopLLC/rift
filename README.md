@@ -246,3 +246,5 @@ Integer reports cover signed and unsigned 128-bit values. A 40-byte buffer fits 
 Cloning `Chain` copies the current traversal position without copying the errors. `nth` and `nth_back` consume skipped frames and the returned frame. An out-of-range index exhausts that iterator.
 
 `render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
+
+Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Comparisons of an identifier with a literal require `Report` for that operand type and include both values when the detail fits 96 bytes. Complex expressions are evaluated once and report the expression alone.

@@ -5,7 +5,7 @@ mod macros;
 pub mod downcast;
 pub use downcast::{Downcast, Mismatch};
 pub mod chain;
-pub use chain::{OptionContext, Context, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
+pub use chain::{Condition, OptionContext, Context, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
 
 /// Attaches a borrowed field label to any owned, application-defined cause.
 #[derive(Drop)]

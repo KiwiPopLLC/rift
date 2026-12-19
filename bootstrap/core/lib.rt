@@ -22,7 +22,7 @@ pub trait Unpin {}
 // Only needed by derived code that reads field and variant names.
 #[macro_export]
 macro_rules! stringify {
-    ($field:ident) => { builtin # stringify };
+    ($($token:tt)*) => { builtin # stringify };
 }
 #[lang = "non_null"]
 pub struct NonNull<T>;

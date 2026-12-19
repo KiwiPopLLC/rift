@@ -215,3 +215,47 @@ impl<T> OptionContext<T> for core::Option<T> {
         }
     }
 }
+
+/// Static spelling of a failed condition, captured without allocating.
+#[derive(Drop)]
+pub struct Condition {
+    pub expression: &'static str,
+    detail: core::Option<crate::Owned<96>>,
+}
+
+impl Condition {
+    pub fn new(expression: &'static str) -> Condition {
+        Condition { expression, detail: core::Option::None }
+    }
+
+    pub fn comparison<T: Report>(expression: &'static str, left: &T, right: &T) -> Condition {
+        let mut out = Message::<96>::new();
+        out.text(b" (");
+        left.describe(&mut out);
+        out.text(b" vs ");
+        right.describe(&mut out);
+        out.byte(41);
+        match out.finish() {
+            Ok(detail) => Condition { expression, detail: core::Option::Some(detail) },
+            Err(_) => Condition::new(expression),
+        }
+    }
+}
+
+impl Report for Condition {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        out.text(b"Condition failed: `");
+        let mut i = 0usize;
+        while i < self.expression.len() {
+            out.byte(self.expression.as_bytes()[i]);
+            i += 1;
+        }
+        out.byte(96);
+        if let core::Option::Some(detail) = &self.detail { detail.describe(out); }
+    }
+}
+
+impl RootCause for Condition {
+    type Root = Condition;
+    fn root_cause(&self) -> &Condition { self }
+}
