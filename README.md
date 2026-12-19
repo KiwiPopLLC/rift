@@ -190,14 +190,18 @@ prefix, so `{:+#08x}` renders 42 as `+0x0002a`. Dynamic width and precision
 accept `usize` arguments such as `{value:width$.precision$}` or `{0:1$}`.
 In `{:.*}` the precision consumes the next implicit argument before the
 value. Missing counts and invalid types report errors at the opening brace.
-Noninteger radix formats and padded debug output are unsupported.
+Integer debug formats accept signs, alignment, zero padding, and lower
+or uppercase hex such as `{:#06x?}` for `0x002a`. Boolean debug output
+supports precision and alignment. Error reports keep their multiline
+layout even if a width is supplied. Noninteger radix display formats
+are unsupported.
 
 Literal display precision such as `{:.2}` keeps at most two Unicode scalar
 values in UTF-8 text or a boolean spelling. Truncation happens before
 alignment and capacity checks. For example, `{:*^5.2}` formats `abc` as
 `*ab**`. Integers ignore precision. A custom `Report` can override
 `describe_precision` to honor it. The default preserves its ordinary
-display. Debug and dynamic precision and backtrace capture remain open.
+display. Backtrace capture remains open.
 
 In a single-source variant, `#[error(b"port {0}")]` interpolates the
 source's first display frame. The chain still includes that source, so

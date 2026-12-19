@@ -25,6 +25,9 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    /// Opt into scalar display flags in debug mode, as bool does.
+    fn debug_as_display(&self) -> bool { false }
+
     /// Dynamic formatting counts use usize arguments.
     fn format_count(&self) -> core::Option<usize> { core::Option::None }
 

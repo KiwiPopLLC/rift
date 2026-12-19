@@ -6,7 +6,7 @@ use crate::{Report, Message, FormatError, FormatErrorKind};
 pub struct Key {
     start: usize, end: usize, index: usize,
     align: u8, fill: [u8; 4], size: usize, plus: bool,
-    alternate: bool, zero: bool, width: usize, precision: core::Option<usize>, kind: u8,
+    alternate: bool, zero: bool, width: usize, precision: core::Option<usize>, kind: u8, debug: bool,
 }
 
 // Reject overlong encodings, surrogate code points and values above U+10FFFF.
@@ -78,6 +78,7 @@ impl Key {
         let mut width = 0usize;
         let mut precision = core::Option::None;
         let mut kind = 0u8;
+        let mut debug = false;
         if *cursor < M && bytes[*cursor] == b':' {
             *cursor += 1;
             let len = scalar_size(bytes, *cursor);
@@ -118,10 +119,16 @@ impl Key {
             }
             if *cursor < M && bytes[*cursor] != b'}' {
                 kind = bytes[*cursor];
-                if kind != b'x' && kind != b'X' && kind != b'o' && kind != b'b' && kind != b'?' {
-                    return Err(invalid);
-                }
                 *cursor += 1;
+                if kind == b'?' {
+                    debug = true;
+                    kind = 0;
+                } else if kind == b'x' || kind == b'X' {
+                    if *cursor < M && bytes[*cursor] == b'?' {
+                        debug = true;
+                        *cursor += 1;
+                    }
+                } else if kind != b'o' && kind != b'b' { return Err(invalid); }
             }
         }
         if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
@@ -130,34 +137,28 @@ impl Key {
             index = *implicit;
             *implicit += 1;
         }
-        Ok(Key { start, end, index, align, fill, size, plus, alternate, zero, width, precision, kind })
+        Ok(Key { start, end, index, align, fill, size, plus, alternate, zero, width, precision, kind, debug })
     }
 
     fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
-        if self.width == 0 && !self.zero && !self.plus {
-            if self.kind == b'?' {
-                if let core::Option::Some(_) = self.precision {
-                    return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
-                }
-                value.describe_debug(out, self.alternate);
-                return Ok(true);
-            }
-        }
-        if self.kind == b'?' {
-            return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
-        }
         let mut bits = 0u128;
         let numeric = match value.integer_bits() {
             core::Option::Some(n) => { bits = n; true },
             core::Option::None => false,
         };
-        if !numeric && self.kind != 0 {
+        // Error reports own their multiline layout. Scalar debug output
+        // shares Display sign, precision and padding rules.
+        if self.debug && !numeric && !value.debug_as_display() {
+            value.describe_debug(out, self.alternate);
+            return Ok(true);
+        }
+        if !numeric && self.kind != 0 && !self.debug {
             return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
         }
         let start = out.len;
         if self.width > N - start { out.full = true; return Ok(true); }
         let mut prefix = 0usize;
-        if self.kind == 0 {
+        if self.kind == 0 || !numeric {
             if let core::Option::Some(limit) = self.precision {
                 value.describe_precision(out, limit, self.alternate);
             } else if self.alternate { value.describe(out); } else { value.describe_at(0, out); }

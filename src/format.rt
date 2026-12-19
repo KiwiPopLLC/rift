@@ -27,6 +27,7 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn debug_as_display(&self) -> bool { E::debug_as_display(*self) }
     fn format_count(&self) -> core::Option<usize> { E::format_count(*self) }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
         E::describe_precision(*self, out, limit, alternate);
@@ -50,6 +51,7 @@ impl<const M: usize> Report for [u8; M] {
 }
 
 impl Report for bool {
+    fn debug_as_display(&self) -> bool { true }
     fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
         if *self { out.text_prefix(b"true", 4, limit); } else { out.text_prefix(b"false", 5, limit); }
     }

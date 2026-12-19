@@ -28,6 +28,27 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    match rift::format!(64, b"{:08?}|{:+6?}|{:#06x?}|{:X?}|{:.*?}|{:*^8?}",
+        -42i32, 42u32, 42u32, -1i8, 2usize, 12345u32, true) {
+        Ok(t) => if !matches(&t, b"-0000042|   +42|0x002a|FF|12345|**true**") { return 243; },
+        _ => return 244,
+    }
+    match rift::format!(64, b"{:.2?}|{:08?}|{:+?}|{:#X?}|{:#x?}|{:5.1?}",
+        &true, false, true, 47u8, -1i8, false) {
+        Ok(t) => if !matches(&t, b"tr|false   |true|0x2F|0xff|f    ") { return 245; },
+        _ => return 246,
+    }
+    let report = rift::anyhow(b"oops").context(b"outer");
+    match rift::format!(32, b"{:>40?}", report) {
+        Ok(t) => if !matches(&t, b"outer\n\nCaused by:\n    oops") { return 247; },
+        _ => return 248,
+    }
+    match rift::format!(4, b"a{:04?}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 249,
+    }
+    match rift::format!(4, b"a{:o?}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 250,
+    }
     match rift::format!(15, b"{value:\xf0\x9f\x8d\x8b^width$.precision$}", value = b"\xc3\xa9abc", width = 5usize, precision = 2usize) {
         Ok(t) => if !matches(&t, b"\xf0\x9f\x8d\x8b\xc3\xa9a\xf0\x9f\x8d\x8b\xf0\x9f\x8d\x8b") { return 233; },
         _ => return 234,
