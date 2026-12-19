@@ -15,12 +15,12 @@ macro_rules! bail {
 
 #[macro_export]
 macro_rules! ensure {
-    (@compare [$($left:tt)+] $op:tt $right:tt) => {{
+    (@compare [$($left:tt)+] $op:tt [$($right:tt)+]) => {{
         let actual = $($left)+;
-        let expected = $right;
+        let expected = $($right)+;
         if actual $op expected {} else {
             return Err($crate::Error::new($crate::Condition::comparison(
-                core::stringify!($($left)+ $op $right), &actual, &expected
+                core::stringify!($($left)+ $op $($right)+), &actual, &expected
             )));
         }
     }};
@@ -30,10 +30,10 @@ macro_rules! ensure {
     (@split $lhs:tt <= $rhs:tt) => { $crate::ensure!(@compare $lhs <= $rhs) };
     (@split $lhs:tt > $rhs:tt) => { $crate::ensure!(@compare $lhs > $rhs) };
     (@split $lhs:tt < $rhs:tt) => { $crate::ensure!(@compare $lhs < $rhs) };
-    (@split [$($left:tt)+] $op:tt $right:tt) => {
-        $crate::ensure!(@plain $($left)+ $op $right)
+    (@split [$($left:tt)+] $op:tt [$($right:tt)+]) => {
+        $crate::ensure!(@plain $($left)+ $op $($right)+)
     };
-    (@plain $condition:expr) => {
+    (@plain $condition:expr $(,)?) => {
         if $condition {} else {
             return Err($crate::Error::new($crate::Condition::new(core::stringify!($condition))));
         }
@@ -44,20 +44,82 @@ macro_rules! ensure {
     ($condition:expr, $message:expr $(,)?) => {
         if $condition {} else { $crate::bail!($message) }
     };
-    ($f:ident ($($args:tt)*) $op:tt $right:tt $(,)?) => {
-        $crate::ensure!(@split [$f($($args)*)] $op $right)
+    // Recognize each operand separately. Keep logical tails intact so
+    // short-circuiting expressions never evaluate their right side early.
+    (@right $left:tt $op:tt $f:ident ($($args:tt)*) $(,)?) => {
+        $crate::ensure!(@split $left $op [$f($($args)*)])
     };
-    ($a:ident - $b:ident $op:tt $right:tt $(,)?) => {
-        $crate::ensure!(@split [$a - $b] $op $right)
+    (@right $left:tt $op:tt $obj:ident . $field:ident $(,)?) => {
+        $crate::ensure!(@split $left $op [$obj.$field])
     };
-    ($a:ident + $b:ident $op:tt $right:tt $(,)?) => {
-        $crate::ensure!(@split [$a + $b] $op $right)
+    (@right $left:tt $op:tt $obj:ident [$index:expr] $(,)?) => {
+        $crate::ensure!(@split $left $op [$obj[$index]])
     };
-    (* $left:ident $op:tt $right:tt $(,)?) => {
-        $crate::ensure!(@split [* $left] $op $right)
+    (@right $left:tt $op:tt $a:ident + $b:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$a + $b])
     };
-    ($left:ident $op:tt $right:tt $(,)?) => {
-        $crate::ensure!(@split [$left] $op $right)
+    (@right $left:tt $op:tt $a:ident - $b:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$a - $b])
+    };
+    (@right $left:tt $op:tt $a:ident * $b:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$a * $b])
+    };
+    (@right $left:tt $op:tt $a:ident / $b:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$a / $b])
+    };
+    (@right $left:tt $op:tt $a:ident % $b:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$a % $b])
+    };
+    (@right $left:tt $op:tt * $v:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [*$v])
+    };
+    (@right $left:tt $op:tt ! $v:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [!$v])
+    };
+    (@right $left:tt $op:tt - $v:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [-$v])
+    };
+    (@right $left:tt $op:tt $right:tt $(,)?) => {
+        $crate::ensure!(@split $left $op [$right])
+    };
+    (@right [$($left:tt)+] $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@plain $($left)+ $op $($rest)+)
+    };
+    ($f:ident ($($args:tt)*) $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$f($($args)*)] $op $($rest)+)
+    };
+    ($obj:ident . $field:ident $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$obj.$field] $op $($rest)+)
+    };
+    ($obj:ident [$index:expr] $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$obj[$index]] $op $($rest)+)
+    };
+    ($a:ident + $b:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$a + $b] $op $($rest)+)
+    };
+    ($a:ident - $b:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$a - $b] $op $($rest)+)
+    };
+    ($a:ident * $b:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$a * $b] $op $($rest)+)
+    };
+    ($a:ident / $b:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$a / $b] $op $($rest)+)
+    };
+    ($a:ident % $b:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$a % $b] $op $($rest)+)
+    };
+    (* $v:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [*$v] $op $($rest)+)
+    };
+    (! $v:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [!$v] $op $($rest)+)
+    };
+    (- $v:tt $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [-$v] $op $($rest)+)
+    };
+    ($left:ident $op:tt $($rest:tt)+) => {
+        $crate::ensure!(@right [$left] $op $($rest)+)
     };
     ($condition:expr $(,)?) => { $crate::ensure!(@plain $condition) };
 }

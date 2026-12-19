@@ -35,6 +35,7 @@ impl Report for Status {
 fn offline() -> Status { Status { code: 503 } }
 
 pub fn check_chain() -> u8 {
+    let rc = detailed(); if rc != 0 { return rc; }
     let mut n = 0u32;
     match once(&mut n) { Err(e) => if !equal(&e, b"Condition failed: `inc(n) >= 2` (1 vs 2)") { return 234; }, _ => return 230 }
     match difference(15, 3) { Err(e) => if !equal(&e, b"Condition failed: `a - b <= 10` (12 vs 10)") { return 235; }, _ => return 236 }
@@ -181,4 +182,65 @@ fn indirect(x: &i32) -> Result<(), Error<rift::Condition>> {
 fn explicit(n: &mut u32) -> Result<(), Error<Text<'static, 4>>> {
     rift::ensure!(inc(n) == 2, b"fail",);
     Ok(())
+}
+
+fn operands(which: u8, n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    let a = 3i32;
+    let b = 2i32;
+    let flag = false;
+    let s = offline();
+    let items = [7i32];
+    match which {
+        0 => rift::ensure!(inc(n) == inc(n)),
+        1 => rift::ensure!(-a == b),
+        2 => rift::ensure!(a < -2),
+        3 => rift::ensure!(a * b <= 5),
+        4 => rift::ensure!(a == b + 2),
+        5 => rift::ensure!(s.code == 200),
+        6 => rift::ensure!(items[0] > 8),
+        7 => rift::ensure!(flag && inc(n) == 3),
+        _ => rift::ensure!(!flag == false),
+    }
+    Ok(())
+}
+
+fn detailed() -> u8 {
+    let mut n = 0u32;
+    match operands(0, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `inc(n) == inc(n)` (1 vs 2)") { return 101; },
+        _ => return 111,
+    }
+    match operands(1, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `-a == b` (-3 vs 2)") { return 102; },
+        _ => return 112,
+    }
+    match operands(2, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a < -2` (3 vs -2)") { return 103; },
+        _ => return 113,
+    }
+    match operands(3, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a * b <= 5` (6 vs 5)") { return 104; },
+        _ => return 114,
+    }
+    match operands(4, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a == b + 2` (3 vs 4)") { return 105; },
+        _ => return 115,
+    }
+    match operands(5, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `s.code == 200` (503 vs 200)") { return 106; },
+        _ => return 116,
+    }
+    match operands(6, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `items[0] > 8` (7 vs 8)") { return 107; },
+        _ => return 117,
+    }
+    match operands(7, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `flag && inc(n) == 3`") { return 108; },
+        _ => return 118,
+    }
+    match operands(8, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `!flag == false` (true vs false)") { return 109; },
+        _ => return 119,
+    }
+    if n == 2 { 0 } else { 120 }
 }

@@ -275,7 +275,7 @@ Cloning `Chain` copies the current traversal position without copying the errors
 
 `render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
 
-Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Simple comparisons evaluate both operands once and include their values when the detail fits 96 bytes. This requires a shared operand type implementing `Report`. The left operand may be an identifier, a dereferenced identifier, a function call, or a sum or difference of two identifiers. The right operand must be a single token or a parenthesized expression. Other conditions retain expression-only diagnostics and short-circuit evaluation.
+Message-free `ensure!(condition)` returns `Error<Condition>` with the condition text. Simple comparisons evaluate both operands once and include their values when the detail fits 96 bytes. This requires a shared operand type implementing `Report`. Both sides recognize identifiers, calls, field access, indexing, unary minus, negation, dereferencing and simple arithmetic with an identifier on the left. Parenthesize compound right operands to preserve their grouping. Other conditions retain expression-only diagnostics and short-circuit evaluation.
 
 ### Passing a typed cause to a macro
 
