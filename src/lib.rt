@@ -1,11 +1,15 @@
 //! Typed error context with bounded rendering. A caller can inspect
 //! causes before or after formatting them.
 
+pub mod backtrace;
+pub use backtrace::{Backtrace, BacktraceStatus, Location};
+pub mod boxed;
+pub use boxed::{BoxError, Projection};
 mod macros;
 pub mod downcast;
 pub use downcast::{Downcast, Mismatch};
 pub mod chain;
-pub use chain::{Context, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
+pub use chain::{IntoError, Condition, OptionContext, Context, ContextLabel, ContextError, End, Error, Frame, RootCause, Text, Chain, anyhow, chain};
 
 /// Attaches a borrowed field label to any owned, application-defined cause.
 #[derive(Drop)]
@@ -25,22 +29,61 @@ pub fn field<'a, T, E, const N: usize>(
 
 /// A type can implement Report directly, or delegate to its typed cause.
 pub trait Report {
+    fn origin(&self) -> core::Option<&crate::Location> { core::Option::None }
+
+    /// Opt into scalar display flags in debug mode, as bool does.
+    fn debug_as_display(&self) -> bool { false }
+
+    /// Dynamic formatting counts use usize arguments.
+    fn format_count(&self) -> core::Option<usize> { core::Option::None }
+
+    /// Text-like values can implement scalar precision before buffer checks.
+    /// Custom display implementations decide whether to honor precision.
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
+        if alternate { self.describe(out); } else { self.describe_at(0, out); }
+    }
+
+    /// Original-width bits for non-decimal integer formats.
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::None }
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
+        if let core::Option::Some(_) = self.integer_bits() { self.describe(out); return; }
+        if alternate { crate::format::debug_tree(self, out); }
+        else { crate::format::debug_frames(self, out); }
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>);
 
     /// Leaf types inherit a single frame. Override both methods for wrappers.
     fn depth(&self) -> usize { 1 }
+
+    /// Typed lookup is opt-in so borrowed reports remain usable.
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        match self.project_frame(index) { Ok(view) => view.downcast_ref::<T>(), Err(e) => Err(e) }
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, Mismatch> {
+        Err(Mismatch {})
+    }
+
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { self.describe(out); }
     }
 }
 
 impl<'a, E: Report, const M: usize> Report for Field<'a, E, M> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.cause.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         out.text(self.name);
         out.text(b": ");
         self.cause.describe(out);
     }
     fn depth(&self) -> usize { 1 + self.cause.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, Mismatch> {
+        if index == 0 { return Err(Mismatch {}); }
+        self.cause.frame_ref::<T>(index - 1)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, Mismatch> {
+        if index == 0 { return Err(Mismatch {}); }
+        self.cause.project_frame(index - 1)
+    }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { out.text(self.name); }
         else { self.cause.describe_at(index - 1, out); }
@@ -63,6 +106,19 @@ impl<const N: usize> Message<N> {
         if self.len >= N { self.full = true; return; }
         self.bytes[self.len] = byte;
         self.len += 1;
+    }
+
+    fn text_prefix<const M: usize>(&mut self, bytes: &[u8; M], len: usize, limit: usize) {
+        let mut i = 0usize;
+        let mut count = 0usize;
+        while i < len && i < M {
+            if bytes[i] & 192 != 128 {
+                if count == limit { break; }
+                count += 1;
+            }
+            self.byte(bytes[i]);
+            i += 1;
+        }
     }
 
     pub fn text<const M: usize>(&mut self, bytes: &[u8; M]) {
@@ -100,6 +156,7 @@ impl RootCause for ParseIntError {
 }
 
 impl Report for ParseIntError {
+    crate::leaf_frame!();
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         match self {
             ParseIntError::Empty => out.text(b"expected an unsigned integer"),
@@ -143,7 +200,7 @@ pub fn parse_u32<const N: usize>(input: &[u8; N]) -> Result<u32, ParseIntError> 
 pub mod derive;
 pub use derive::{FromError, ResultExt};
 pub mod format;
-pub use format::{Owned, render_pretty};
+pub use format::{Owned, render_pretty, render_debug};
 pub mod arguments;
 pub mod template;
 pub use template::{Formatted, FormatError, FormatErrorKind};

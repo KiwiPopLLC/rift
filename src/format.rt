@@ -27,7 +27,23 @@ impl<const N: usize> Message<N> {
 }
 
 impl<'a, E: Report> Report for &'a E {
+    fn origin(&self) -> core::Option<&crate::Location> { (**self).origin() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        E::frame_ref::<T>(*self, index)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        E::project_frame(*self, index)
+    }
+    fn debug_as_display(&self) -> bool { E::debug_as_display(*self) }
+    fn format_count(&self) -> core::Option<usize> { E::format_count(*self) }
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, alternate: bool) {
+        E::describe_precision(*self, out, limit, alternate);
+    }
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
+        E::describe_debug(*self, out, alternate);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { E::describe(*self, out); }
+    fn integer_bits(&self) -> core::Option<u128> { E::integer_bits(*self) }
     fn depth(&self) -> usize { E::depth(*self) }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         E::describe_at(*self, index, out);
@@ -35,32 +51,48 @@ impl<'a, E: Report> Report for &'a E {
 }
 
 impl<const M: usize> Report for [u8; M] {
+    crate::leaf_frame!();
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        out.text_prefix(self, M, limit);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self); }
 }
 
 impl Report for bool {
+    crate::leaf_frame!();
+    fn debug_as_display(&self) -> bool { true }
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        if *self { out.text_prefix(b"true", 4, limit); } else { out.text_prefix(b"false", 5, limit); }
+    }
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, _alternate: bool) { self.describe(out); }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.boolean(*self); }
 }
 
 impl Report for isize {
+    crate::leaf_frame!();
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::Some((*self as u128) & 18446744073709551615u128) }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self); }
 }
 
 macro_rules! signed {
-    ($ty:ty) => {
+    ($ty:ty, $mask:literal) => {
         impl Report for $ty {
+            crate::leaf_frame!();
+            fn integer_bits(&self) -> core::Option<u128> { core::Option::Some((*self as u128) & $mask) }
             fn describe<const N: usize>(&self, out: &mut Message<N>) { out.signed(*self as isize); }
         }
     };
 }
-signed!(i8);
-signed!(i16);
-signed!(i32);
-signed!(i64);
+signed!(i8, 255u128);
+signed!(i16, 65535u128);
+signed!(i32, 4294967295u128);
+signed!(i64, 18446744073709551615u128);
 
 macro_rules! unsigned {
     ($ty:ty) => {
         impl Report for $ty {
+            crate::leaf_frame!();
+            fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
             fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
         }
     };
@@ -69,7 +101,12 @@ unsigned!(u8);
 unsigned!(u16);
 unsigned!(u32);
 unsigned!(u64);
-unsigned!(usize);
+impl Report for usize {
+    crate::leaf_frame!();
+    fn format_count(&self) -> core::Option<usize> { core::Option::Some(*self) }
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { out.unsigned(*self as u64); }
+}
 
 use crate::{TooSmall, RootCause};
 
@@ -83,6 +120,10 @@ impl<const N: usize> Owned<N> {
 }
 
 impl<const N: usize> Report for Owned<N> {
+    crate::leaf_frame!();
+    fn describe_precision<const M: usize>(&self, out: &mut Message<M>, limit: usize, _alternate: bool) {
+        out.text_prefix(&self.bytes, self.len, limit);
+    }
     fn describe<const M: usize>(&self, out: &mut Message<M>) {
         let mut i = 0usize;
         while i < self.len {
@@ -151,4 +192,155 @@ pub fn render_pretty<E: Report, const N: usize>(
         i += 1;
     }
     out.copy_to(output)
+}
+
+impl Report for u128 {
+    crate::leaf_frame!();
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self) }
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        if *self >= 10 { (*self / 10).describe(out); }
+        out.byte(b'0' + (*self % 10) as u8);
+    }
+}
+
+impl Report for i128 {
+    crate::leaf_frame!();
+    fn integer_bits(&self) -> core::Option<u128> { core::Option::Some(*self as u128) }
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        if *self < 0 {
+            out.byte(b'-');
+            ((-(*self + 1)) as u128 + 1).describe(out);
+        } else {
+            (*self as u128).describe(out);
+        }
+    }
+}
+
+/// Match anyhow's Debug cause layout without capturing a backtrace.
+pub fn render_debug<E: Report, const N: usize>(
+    error: &E, output: &mut [u8; N]
+) -> Result<usize, TooSmall> {
+    let mut out = Message::<N>::new();
+    debug_frames(error, &mut out);
+    out.copy_to(output)
+}
+
+pub(crate) fn debug_frames<E: Report, const N: usize>(error: &E, out: &mut Message<N>) {
+    let depth = error.depth();
+    if depth > 0 { error.describe_at(0, out); }
+    if depth > 1 { out.text(b"\n\nCaused by:"); }
+    let mut i = 1usize;
+    while i < depth {
+        let mut line = Message::<N>::new();
+        error.describe_at(i, &mut line);
+        if line.full { out.full = true; return; }
+        out.byte(10);
+        if depth == 2 {
+            out.text(b"    ");
+        } else {
+            let mut threshold = 10000usize;
+            while threshold > 1 && threshold > i - 1 {
+                out.byte(32);
+                threshold /= 10;
+            }
+            out.decimal(i - 1);
+            out.text(b": ");
+        }
+        let mut j = 0usize;
+        while j < line.len {
+            out.byte(line.bytes[j]);
+            if line.bytes[j] == 10 {
+                if depth == 2 { out.text(b"    "); } else { out.text(b"       "); }
+            }
+            j += 1;
+        }
+        if out.full { return; }
+        i += 1;
+    }
+}
+
+fn indent<const N: usize>(out: &mut Message<N>, depth: usize) {
+    let mut i = 0usize;
+    while i < depth && !out.full { out.text(b"    "); i += 1; }
+}
+
+fn quoted_frame<E: Report, const N: usize>(error: &E, index: usize, out: &mut Message<N>) {
+    let mut line = Message::<N>::new();
+    error.describe_at(index, &mut line);
+    if line.full { out.full = true; return; }
+    out.byte(34);
+    let mut i = 0usize;
+    while i < line.len {
+        let c = line.bytes[i];
+        match c {
+            0 => out.text(b"\\0"),
+            9 => out.text(b"\\t"),
+            10 => out.text(b"\\n"),
+            13 => out.text(b"\\r"),
+            34 => out.text(b"\\\""),
+            92 => out.text(b"\\\\"),
+            _ => if c < 32 || c == 127 {
+                out.text(b"\\u{");
+                out.hex(c as u64);
+                out.byte(125);
+            } else { out.byte(c); },
+        }
+        i += 1;
+    }
+    out.byte(34);
+}
+
+// A Report exposes display frames, so the innermost value uses quoted
+// display text even when its original type has a richer Rust Debug format.
+pub(crate) fn debug_tree<E: Report, const N: usize>(error: &E, out: &mut Message<N>) {
+    let depth = error.depth();
+    if depth == 0 { return; }
+    let mut i = 0usize;
+    while i < depth - 1 && !out.full {
+        out.text(b"Error {\n");
+        indent(out, i + 1);
+        out.text(b"context: ");
+        quoted_frame(error, i, out);
+        out.text(b",\n");
+        indent(out, i + 1);
+        out.text(b"source: ");
+        i += 1;
+    }
+    if out.full { return; }
+    quoted_frame(error, i, out);
+    while i > 0 && !out.full {
+        i -= 1;
+        out.text(b",\n");
+        indent(out, i);
+        out.byte(125);
+    }
+}
+
+impl<'a> Report for &'a str {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        self.describe_precision(out, self.len(), false);
+    }
+
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        let mut i = 0usize;
+        let mut scalars = 0usize;
+        while i < self.len() {
+            let b = self.as_bytes()[i];
+            if b & 192 != 128 {
+                if scalars == limit { break; }
+                scalars += 1;
+            }
+            out.byte(b);
+            i += 1;
+        }
+    }
+
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, _alternate: bool) {
+        quoted_frame(self, 0, out);
+    }
+}
+
+impl<'a> RootCause for &'a str {
+    type Root = &'a str;
+    fn root_cause(&self) -> &Self::Root { self }
 }

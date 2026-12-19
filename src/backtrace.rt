@@ -1,0 +1,78 @@
+//! Like Rattle std, the bootstrap runtime cannot walk native stacks.
+use crate::{Message, Report};
+
+#[derive(Copy, Drop)]
+pub struct Backtrace { forced: bool }
+
+#[derive(Copy, Drop)]
+pub enum BacktraceStatus { Unsupported, Disabled, Captured }
+
+impl Backtrace {
+    pub const fn disabled() -> Self { Backtrace { forced: false } }
+    pub fn capture() -> Self { Self::disabled() }
+    pub fn force_capture() -> Self { Backtrace { forced: true } }
+    pub fn status(&self) -> BacktraceStatus {
+        if self.forced { BacktraceStatus::Unsupported } else { BacktraceStatus::Disabled }
+    }
+}
+
+impl Report for Backtrace {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        if self.forced { out.text(b"unsupported backtrace"); }
+        else { out.text(b"disabled backtrace"); }
+    }
+    fn describe_debug<const N: usize>(&self, out: &mut Message<N>, alternate: bool) {
+        if self.forced { out.text(b"<unsupported>"); } else { out.text(b"<disabled>"); }
+    }
+}
+
+/// The call site of an error macro, independent of stack capture.
+#[derive(Copy, Drop)]
+pub struct Location {
+    file: &'static str,
+    line: u32,
+    column: u32,
+    module_path: &'static str,
+}
+
+impl Location {
+    pub fn new(file: &'static str, line: u32, column: u32, module_path: &'static str) -> Self {
+        Location { file, line, column, module_path }
+    }
+    pub fn file(&self) -> &'static str { self.file }
+    pub fn line(&self) -> u32 { self.line }
+    pub fn column(&self) -> u32 { self.column }
+    pub fn module_path(&self) -> &'static str { self.module_path }
+}
+
+impl Report for Location {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        self.file.describe(out);
+        out.text(b":");
+        out.decimal(self.line as usize);
+        out.text(b":");
+        out.decimal(self.column as usize);
+    }
+}
+
+#[derive(Copy, Drop)]
+pub(crate) enum Site { Unknown, Known(Location) }
+
+#[derive(Copy, Drop)]
+pub(crate) struct Diagnostics {
+    pub(crate) trace: Backtrace,
+    pub(crate) site: Site,
+}
+
+impl Diagnostics {
+    pub(crate) fn new() -> Self { Diagnostics { trace: Backtrace::capture(), site: Site::Unknown } }
+    pub(crate) fn record(&mut self, location: Location) {
+        if let Site::Unknown = self.site { self.site = Site::Known(location); }
+    }
+    pub(crate) fn origin(&self) -> core::Option<&Location> {
+        match &self.site {
+            Site::Unknown => core::Option::None,
+            Site::Known(location) => core::Option::Some(location),
+        }
+    }
+}

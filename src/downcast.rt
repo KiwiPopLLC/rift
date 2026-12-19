@@ -1,6 +1,7 @@
 //! Type-directed recovery through a known set of sources. An unsuccessful
 //! owned extraction reconstructs the original error, including every label.
 use crate::{Error, Field, ContextError};
+use core::any::Any;
 
 #[derive(Copy, Drop)]
 pub struct Mismatch {}
@@ -25,9 +26,10 @@ impl<E> Error<E> {
     }
 
     pub fn downcast<T>(self) -> Result<T, Error<E>> where E: Downcast<T> {
+        let diagnostics = self.diagnostics();
         match <E as Downcast<T>>::take(self.into_inner()) {
             Ok(value) => Ok(value),
-            Err(original) => Err(Error::new(original)),
+            Err(original) => Err(Error::restore(original, diagnostics)),
         }
     }
 }
@@ -49,22 +51,138 @@ impl<'a, T, E: Downcast<T>, const M: usize> Downcast<T> for Field<'a, E, M> {
     }
 }
 
-impl<T, C: Drop, E: Downcast<T>> Downcast<T> for ContextError<C, E> {
-    fn get_ref(&self) -> Result<&T, Mismatch> { self.cause.get_ref() }
-    fn get_mut(&mut self) -> Result<&mut T, Mismatch> { self.cause.get_mut() }
+// Check the outer label before delegating. Taking the label drops the
+// cause. Taking the cause drops the label. Failure preserves both.
+impl<T: Any, C: Any + Drop, E: ContextSource<T> + Drop> Downcast<T> for ContextError<C, E> {
+    fn get_ref(&self) -> Result<&T, Mismatch> {
+        match core::any::cast_ref::<C, T>(&self.context) {
+            Ok(label) => Ok(label), Err(_) => self.cause.find_ref(),
+        }
+    }
+    fn get_mut(&mut self) -> Result<&mut T, Mismatch> {
+        match core::any::cast_mut::<C, T>(&mut self.context) {
+            Ok(label) => Ok(label), Err(_) => self.cause.find_mut(),
+        }
+    }
     fn take(self) -> Result<T, Self> {
-        match self.cause.take() {
+        let context = match core::any::cast::<C, T>(self.context) {
+            Ok(label) => return Ok(label), Err(original) => original,
+        };
+        match self.cause.extract() {
             Ok(value) => Ok(value),
-            Err(cause) => Err(ContextError { context: self.context, cause }),
+            Err(cause) => Err(ContextError { context, cause }),
         }
     }
 }
+
+/// Lookup through typed context. Keep the type-directed Downcast trait
+/// for ordinary errors, including borrowed non-static messages.
+pub trait ContextSource<T> {
+    fn find_ref(&self) -> Result<&T, Mismatch>;
+    fn find_mut(&mut self) -> Result<&mut T, Mismatch>;
+    fn extract(self) -> Result<T, Self>;
+}
+
+impl<T: Any, C: Any + Drop, E: ContextSource<T> + Drop> ContextSource<T> for ContextError<C, E> {
+    fn find_ref(&self) -> Result<&T, Mismatch> { self.get_ref() }
+    fn find_mut(&mut self) -> Result<&mut T, Mismatch> { self.get_mut() }
+    fn extract(self) -> Result<T, Self> { self.take() }
+}
+
+impl<T, E: ContextSource<T>> ContextSource<T> for Error<E> {
+    fn find_ref(&self) -> Result<&T, Mismatch> { self.as_ref().find_ref() }
+    fn find_mut(&mut self) -> Result<&mut T, Mismatch> { self.as_mut().find_mut() }
+    fn extract(self) -> Result<T, Self> {
+        let diagnostics = self.diagnostics();
+        match self.into_inner().extract() {
+            Ok(v) => Ok(v), Err(e) => Err(Error::restore(e, diagnostics)),
+        }
+    }
+}
+
+impl<'a, T, E: ContextSource<T>, const N: usize> ContextSource<T> for Field<'a, E, N> {
+    fn find_ref(&self) -> Result<&T, Mismatch> { self.cause.find_ref() }
+    fn find_mut(&mut self) -> Result<&mut T, Mismatch> { self.cause.find_mut() }
+    fn extract(self) -> Result<T, Self> {
+        match self.cause.extract() {
+            Ok(v) => Ok(v), Err(cause) => Err(Field { name: self.name, cause }),
+        }
+    }
+}
+
+/// The source list names existing Downcast implementations. Check type
+/// identity before selecting a projection so a mismatch never consumes
+/// another variant or drops its payload.
+#[macro_export]
+macro_rules! context_sources {
+    (@collect $name:ty, [$($sources:ty,)*] ([from] $source:ty) $($rest:tt)*) => {
+        $crate::context_sources!(@collect $name, [$($sources,)* <$source as $crate::derive::Source>::Inner,] $($rest)*);
+    };
+    (@collect $name:ty, [$($sources:ty,)*] $other:tt $($rest:tt)*) => {
+        $crate::context_sources!(@collect $name, [$($sources,)*] $($rest)*);
+    };
+    (@collect $name:ty, [$($sources:ty,)*]) => {
+        $crate::context_sources!($name $(, $sources)*);
+    };
+    ($name:ty $(, $source:ty)*) => {
+        impl<RiftTarget: core::any::Any> $crate::downcast::ContextSource<RiftTarget> for $name {
+            $crate::context_sources!(@methods Self $(, $source)*);
+        }
+    };
+    (@methods $($candidate:ty),+) => {
+        fn find_ref(&self) -> Result<&RiftTarget, $crate::Mismatch> {
+            $(
+                if core::any::same::<$candidate, RiftTarget>() {
+                    if let Ok(value) = <Self as $crate::Downcast<$candidate>>::get_ref(self) {
+                        if let Ok(v) = core::any::cast_ref::<$candidate, RiftTarget>(value) { return Ok(v); }
+                    }
+                }
+            )+
+            Err($crate::Mismatch {})
+        }
+        fn find_mut(&mut self) -> Result<&mut RiftTarget, $crate::Mismatch> {
+            $(
+                if core::any::same::<$candidate, RiftTarget>() {
+                    if let Ok(value) = <Self as $crate::Downcast<$candidate>>::get_mut(self) {
+                        if let Ok(v) = core::any::cast_mut::<$candidate, RiftTarget>(value) { return Ok(v); }
+                    }
+                    return Err($crate::Mismatch {});
+                }
+            )+
+            Err($crate::Mismatch {})
+        }
+        fn extract(self) -> Result<RiftTarget, Self> {
+            $(
+                if core::any::same::<$candidate, RiftTarget>() {
+                    return core::any::project::<Self, $candidate, RiftTarget>(
+                        self, <Self as $crate::Downcast<$candidate>>::take,
+                    );
+                }
+            )+
+            Err(self)
+        }
+    };
+}
+
+impl<RiftTarget: Any, const N: usize> ContextSource<RiftTarget> for crate::Owned<N> {
+    crate::context_sources!(@methods Self);
+}
+
+impl<RiftTarget: Any, const M: usize> ContextSource<RiftTarget> for crate::Text<'static, M> {
+    crate::context_sources!(@methods &'static [u8; M]);
+}
+
+crate::context_sources!(&'static str);
 
 /// Register a leaf or a named single-payload variant as a recovery target.
 /// Pattern matching is the only run-time test. No pointer casts are needed.
 #[macro_export]
 macro_rules! downcast {
     ($leaf:ty) => {
+        $crate::downcast!(@exact $leaf);
+        $crate::context_sources!($leaf);
+    };
+    (@exact $leaf:ty) => {
         impl $crate::Downcast<$leaf> for $leaf {
             fn get_ref(&self) -> Result<&$leaf, $crate::Mismatch> { Ok(self) }
             fn get_mut(&mut self) -> Result<&mut $leaf, $crate::Mismatch> { Ok(self) }
@@ -105,3 +223,73 @@ macro_rules! downcast {
 crate::downcast!(crate::ParseIntError);
 crate::downcast!(crate::Formatted);
 crate::downcast!(crate::FormatError);
+
+impl<'a, const M: usize> Downcast<&'a [u8; M]> for crate::Text<'a, M> {
+    fn get_ref(&self) -> Result<&&'a [u8; M], Mismatch> { Ok(&self.bytes) }
+    fn get_mut(&mut self) -> Result<&mut &'a [u8; M], Mismatch> { Ok(&mut self.bytes) }
+    fn take(self) -> Result<&'a [u8; M], Self> { Ok(self.bytes) }
+}
+
+impl<const N: usize> Downcast<crate::Owned<N>> for crate::Owned<N> {
+    fn get_ref(&self) -> Result<&Self, Mismatch> { Ok(self) }
+    fn get_mut(&mut self) -> Result<&mut Self, Mismatch> { Ok(self) }
+    fn take(self) -> Result<Self, Self> { Ok(self) }
+}
+
+crate::downcast!(crate::Condition);
+
+impl<'a> Downcast<&'a str> for &'a str {
+    fn get_ref(&self) -> Result<&Self, Mismatch> { Ok(self) }
+    fn get_mut(&mut self) -> Result<&mut Self, Mismatch> { Ok(self) }
+    fn take(self) -> Result<Self, Self> { Ok(self) }
+}
+
+/// Select the typed hook for ordinary chains and the erased hook when
+/// walking through a box. Keep custom frame_ref implementations working.
+pub trait Lookup<'a> {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch>;
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch>;
+}
+
+impl<'a, T: core::any::Any> Lookup<'a> for &'a T {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch> {
+        value.frame_ref(index)
+    }
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch> {
+        value.source_frame(index)
+    }
+}
+
+impl<'a> Lookup<'a> for crate::Projection<'a> {
+    fn report<E: crate::Report>(value: &'a E, index: usize) -> Result<Self, Mismatch> {
+        value.project_frame(index)
+    }
+    fn source<S: crate::derive::Source>(value: &'a S, index: usize) -> Result<Self, Mismatch> {
+        value.source_projection(index)
+    }
+}
+
+/// Include inside a static leaf's Report implementation to opt in to
+/// exact type lookup when walking an error chain.
+#[macro_export]
+macro_rules! leaf_frame {
+    () => { $crate::leaf_frame!(@wrapper this index { Err($crate::Mismatch {}) }); };
+    (@wrapper $owner:ident $i:ident $lookup:block) => {
+        fn frame_ref<RiftFrame: core::any::Any>(&self, index: usize) -> Result<&RiftFrame, $crate::Mismatch> {
+            if index == 0 {
+                return match core::any::cast_ref::<Self, RiftFrame>(self) {
+                    Ok(v) => Ok(v), Err(_) => Err($crate::Mismatch {}),
+                };
+            }
+            let $owner = self;
+            let $i = index;
+            $lookup
+        }
+        fn project_frame(&self, index: usize) -> Result<$crate::Projection<'_>, $crate::Mismatch> {
+            if index == 0 { return Ok($crate::Projection::new(self)); }
+            let $owner = self;
+            let $i = index;
+            $lookup
+        }
+    };
+}

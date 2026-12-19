@@ -4,6 +4,8 @@ rift::error_enum! {
     enum Failure {
         #[error(b"HTTP {code}, retry={retry}, again {code}")]
         Status { code: u32, retry: bool, private_id: u64 },
+        #[error(b"HTTP {code:#06x} bits={code:08b}")]
+        Http { code: u8 },
         #[error(b"at {offset}")]
         Offset { offset: usize },
         #[error(b"{absent}")]
@@ -26,6 +28,97 @@ fn guarded(n: usize, calls: &mut usize) -> Result<usize, Error<Formatted>> {
 }
 
 pub fn run() -> u8 {
+    match rift::format!(64, b"{:08?}|{:+6?}|{:#06x?}|{:X?}|{:.*?}|{:*^8?}",
+        -42i32, 42u32, 42u32, -1i8, 2usize, 12345u32, true) {
+        Ok(t) => if !matches(&t, b"-0000042|   +42|0x002a|FF|12345|**true**") { return 243; },
+        _ => return 244,
+    }
+    match rift::format!(64, b"{:.2?}|{:08?}|{:+?}|{:#X?}|{:#x?}|{:5.1?}",
+        &true, false, true, 47u8, -1i8, false) {
+        Ok(t) => if !matches(&t, b"tr|false   |true|0x2F|0xff|f    ") { return 245; },
+        _ => return 246,
+    }
+    let report = rift::anyhow(b"oops").context(b"outer");
+    match rift::format!(32, b"{:>40?}", report) {
+        Ok(t) => if !matches(&t, b"outer\n\nCaused by:\n    oops") { return 247; },
+        _ => return 248,
+    }
+    match rift::format!(4, b"a{:04?}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 249,
+    }
+    match rift::format!(4, b"a{:o?}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 250,
+    }
+    match rift::format!(15, b"{value:\xf0\x9f\x8d\x8b^width$.precision$}", value = b"\xc3\xa9abc", width = 5usize, precision = 2usize) {
+        Ok(t) => if !matches(&t, b"\xf0\x9f\x8d\x8b\xc3\xa9a\xf0\x9f\x8d\x8b\xf0\x9f\x8d\x8b") { return 233; },
+        _ => return 234,
+    }
+    match rift::format!(32, b"{:.*}|{}|{3:04$}", 2usize, b"ab\xc3\xa7", b"ok", 42u32, 5usize) {
+        Ok(t) => if !matches(&t, b"ab|ok|00042") { return 235; }, _ => return 236,
+    }
+    match rift::format!(32, b"{1:0$}|{1:.*}|{}", 4usize, b"abcdef") {
+        Ok(t) => if !matches(&t, b"abcdef|abcd|abcdef") { return 237; }, _ => return 238,
+    }
+    match rift::format!(4, b"!{:\xc3\xa9>3}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 239,
+    }
+    match rift::format!(8, b"{:\xed\xa0\x80>2}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 0 }) => {}, _ => return 240,
+    }
+    match rift::format!(8, b"!{0:1$}", 1u8, 2u32) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 241,
+    }
+    match rift::format!(8, b"!{value:width$}", value = 1u8) {
+        Err(FormatError { kind: FormatErrorKind::MissingArgument, offset: 1 }) => {}, _ => return 242,
+    }
+    let text = b"\xc3\xa9\xf0\x9f\x8d\x8bx";
+    match rift::format!(48, b"{:.2}|{:*^5.2}|{:.0}|{:.2}|{:.2}|{:.2x}", text, text, b"abc", true, 12345u32, 74565u32) {
+        Ok(t) => if !matches(&t, b"\xc3\xa9\xf0\x9f\x8d\x8b|*\xc3\xa9\xf0\x9f\x8d\x8b**||tr|12345|12345") { return 227; },
+        _ => return 228,
+    }
+    match rift::format!(2, b"{:.1}", text) {
+        Ok(t) => if !matches(&t, b"\xc3\xa9") { return 229; }, _ => return 230,
+    }
+    match rift::format!(1, b"{:.1}", text) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 231,
+    }
+    match rift::format!(4, b"x{:.18446744073709551616}", text) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 1 }) => {}, _ => return 232,
+    }
+    match rift::format!(48, b"{:*^8}|{:<5}|{:>6}|{:+#08x}", -42i32, 9u8, true, 42u32) {
+        Ok(t) => if !matches(&t, b"**-42***|9    |  true|+0x0002a") { return 221; },
+        _ => return 222,
+    }
+    match rift::format!(48, b"{:>4}|{:+05}|{:+05}|{:0<5}|{:_^5}", b"\xc3\xa9", 9i32, -9i32, 12u16, b"ab") {
+        Ok(t) => if !matches(&t, b"   \xc3\xa9|+0009|-0009|12000|_ab__") { return 223; },
+        _ => return 224,
+    }
+    match rift::format!(4, b"{:>4}", b"\xc3\xa9") {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 225,
+    }
+    match rift::format!(2, b"a{:+}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 1 }) => {}, _ => return 226,
+    }
+    let code = reports();
+    if code != 0 { return code; }
+    if !matches(&Failure::Http { code: 42 }, b"HTTP 0x002a bits=00101010") { return 206; }
+    match rift::format!(32, b"{:#X} {:08x} {:#o} {:04}", -2i8, 1234u16, 123u32, -2i32) {
+        Ok(t) => if !matches(&t, b"0xFE 000004d2 0o173 -002") { return 207; },
+        Err(_) => return 208,
+    }
+    match rift::format!(40, b"{0:5x}/{1:x}", 0u8, -1i128) {
+        Ok(t) => if !matches(&t, b"    0/ffffffffffffffffffffffffffffffff") { return 209; },
+        Err(_) => return 210,
+    }
+    match rift::format!(8, b"a {:x}", true) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 2 }) => {}, _ => return 211,
+    }
+    match rift::format!(8, b"a {:18446744073709551615x}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 2 }) => {}, _ => return 212,
+    }
+    match rift::format!(8, b"a {:18446744073709551616x}", 1u8) {
+        Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: 2 }) => {}, _ => return 213,
+    }
     let status = Failure::Status { code: 503, retry: true, private_id: 72 };
     if !matches(&status, b"HTTP 503, retry=true, again 503") { return 122; }
     if !matches(&Failure::Missing { available: 0 }, b"missing format argument at byte 0") { return 123; }
@@ -72,6 +165,30 @@ pub fn run() -> u8 {
     incremental.argument(&true);
     match incremental.finish() {
         Ok(t) => if !matches(&t, b"{true}") { return 142; }, _ => return 143,
+    }
+    0
+}
+
+fn reports() -> u8 {
+    let e = rift::anyhow(b"empty").context(b"read\nconfig").context(b"start");
+    let msg = match rift::format!(128, b"{e}|{e:#}|{e:?}", e = &e) {
+        Ok(v) => v, _ => return 214,
+    };
+    if !matches(&msg, b"start|start: read\nconfig: empty|start\n\nCaused by:\n    0: read\n       config\n    1: empty") {
+        return 215;
+    }
+    let tree = match rift::format!(256, b"{:#?}", e) { Ok(v) => v, _ => return 216 };
+    let mut buf = [0u8; 256];
+    let n = match rift::render(&tree, &mut buf) { Ok(n) => n, _ => return 217 };
+    if !crate::matches(&buf, n,
+        b"Error {\n    context: \"start\",\n    source: Error {\n        context: \"read\\nconfig\",\n        source: \"empty\",\n    },\n}") {
+        return 218;
+    }
+    match rift::format!(8, b"at {:?}", e) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 3 }) => {}, _ => return 219,
+    }
+    match rift::format!(8, b"{:#?}", e) {
+        Err(FormatError { kind: FormatErrorKind::Capacity, offset: 0 }) => {}, _ => return 220,
     }
     0
 }

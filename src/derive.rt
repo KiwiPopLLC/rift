@@ -1,6 +1,60 @@
 //! Declarative macros for application enums with typed sources.
 use crate::{Message, Report};
 
+/// Storage used by generated source fields. Conversion and downcasting
+/// target the actual error even when the field can be absent.
+pub trait Source {
+    type Inner: Report;
+    fn wrap(error: Self::Inner) -> Self;
+    fn borrow(&self) -> Result<&Self::Inner, crate::Mismatch>;
+    fn borrow_mut(&mut self) -> Result<&mut Self::Inner, crate::Mismatch>;
+    fn extract(self) -> Result<Self::Inner, Self>;
+
+    fn source_origin(&self) -> core::Option<&crate::Location> {
+        match self.borrow() { Ok(v) => v.origin(), Err(_) => core::Option::None }
+    }
+    fn source_depth(&self) -> usize {
+        match self.borrow() { Ok(v) => v.depth(), Err(_) => 0 }
+    }
+    fn source_frame<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        match self.borrow() { Ok(v) => v.frame_ref(index), Err(e) => Err(e) }
+    }
+    fn source_projection(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        match self.borrow() { Ok(v) => v.project_frame(index), Err(e) => Err(e) }
+    }
+    fn source_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
+        if let Ok(v) = self.borrow() { v.describe_at(index, out); }
+    }
+}
+
+impl<E: Report> Source for E {
+    type Inner = E;
+    fn wrap(error: E) -> E { error }
+    fn borrow(&self) -> Result<&E, crate::Mismatch> { Ok(self) }
+    fn borrow_mut(&mut self) -> Result<&mut E, crate::Mismatch> { Ok(self) }
+    fn extract(self) -> Result<E, Self> { Ok(self) }
+}
+
+impl<E: Report> Source for core::Option<E> {
+    type Inner = E;
+    fn wrap(error: E) -> Self { core::Option::Some(error) }
+    fn borrow(&self) -> Result<&E, crate::Mismatch> {
+        match self { core::Option::Some(e) => Ok(e), _ => Err(crate::Mismatch {}) }
+    }
+    fn borrow_mut(&mut self) -> Result<&mut E, crate::Mismatch> {
+        match self { core::Option::Some(e) => Ok(e), _ => Err(crate::Mismatch {}) }
+    }
+    fn extract(self) -> Result<E, Self> {
+        match self { core::Option::Some(e) => Ok(e), other => Err(other) }
+    }
+}
+
+#[derive(Drop)]
+pub struct SourceDisplay<'a, S>(pub &'a S);
+impl<'a, S: Source> Report for SourceDisplay<'a, S> {
+    fn describe<const N: usize>(&self, out: &mut Message<N>) { self.0.source_at(0, out); }
+}
+
 pub trait FromError<E> {
     fn from(source: E) -> Self;
 }
@@ -28,10 +82,7 @@ pub fn describe_frames<E: Report, const N: usize>(error: &E, out: &mut Message<N
 #[macro_export]
 macro_rules! convert_source {
     ($name:ident, $variant:ident, from, $source:ty) => {
-        $crate::downcast!($name::$variant, $source);
-        impl $crate::FromError<$source> for $name {
-            fn from(value: $source) -> $name { $name::$variant(value) }
-        }
+        $crate::error_enum!(@conversion [$name::$variant] $source, value (value));
     };
     ($name:ident, $variant:ident, source, $source:ty) => {};
 }
@@ -39,12 +90,25 @@ macro_rules! convert_source {
 #[macro_export]
 macro_rules! error_depth {
     ((transparent) $cause:ident) => { $crate::Report::depth($cause) };
-    (($($parts:tt)*) $cause:ident) => { 1 + $crate::Report::depth($cause) };
+    (($($parts:tt)*) $cause:ident) => { 1 + $crate::derive::Source::source_depth($cause) };
     (($($parts:tt)*)) => { 1usize };
 }
 
 #[macro_export]
 macro_rules! error_frame {
+    ($out:ident, $i:ident, (transparent) $cause:ident { $($field:ident),* }) => {
+        $crate::Report::describe_at($cause, $i, $out);
+    };
+    ($out:ident, $i:ident, ($($parts:tt)*) $cause:ident { $($field:ident),* }) => {
+        if $i == 0 {
+            // Display interpolates only the source's first frame. Walking the
+            // chain below still visits every nested cause independently.
+            let $cause = $crate::derive::SourceDisplay($cause);
+            $crate::error_frame!($out, $i, ($($parts)*) { $($field),* });
+        } else {
+            $crate::derive::Source::source_at($cause, $i - 1, $out);
+        }
+    };
     ($out:ident, $i:ident, ($pattern:literal) { $($field:ident),+ }) => {
         if $i == 0 { $out.fields($pattern, $crate::arguments!($($field = $field),+)); }
     };
@@ -54,51 +118,235 @@ macro_rules! error_frame {
     ($out:ident, $i:ident, (transparent) $cause:ident) => {
         $crate::Report::describe_at($cause, $i, $out);
     };
+    ($out:ident, $i:ident, ($pattern:literal) $cause:ident) => {
+        if $i == 0 {
+            $out.fields($pattern, $crate::arguments!($crate::derive::SourceDisplay($cause)));
+        } else {
+            $crate::derive::Source::source_at($cause, $i - 1, $out);
+        }
+    };
     ($out:ident, $i:ident, ($($parts:expr),+) $($cause:ident)?) => {
         if $i == 0 {
             $($crate::Report::describe(&$parts, $out);)+
         } $(else {
-            $crate::Report::describe_at($cause, $i - 1, $out);
+            $crate::derive::Source::source_at($cause, $i - 1, $out);
         })?
     };
 }
 
 #[macro_export]
 macro_rules! error_enum {
-    ($visibility:vis enum $name:ident {
+    (@invalid $message:literal) => { builtin # compile_error };
+    // A named #[from] field has to initialize the entire variant or struct.
+    (@named_from [$name:ident $(:: $variant:ident)?] ([from] $field:ident $source:ty)) => {
+        $crate::error_enum!(@conversion [$name $(::$variant)?] $source, value { $field: value });
+    };
+    // Reuse the same pattern for construction, projection and rebuilding
+    // an empty optional field after a failed owned downcast.
+    (@conversion [$name:ident $(:: $variant:ident)?] $storage:ty, $v:ident $payload:tt) => {
+        $crate::error_enum!(@impl_from [$name $(::$variant)?] $storage,
+            <$storage as $crate::derive::Source>::Inner, $v $payload);
+    };
+    (@impl_from [$name:ident $(:: $variant:ident)?] $storage:ty, $source:ty, $v:ident $payload:tt) => {
+        impl $crate::FromError<$source> for $name {
+            fn from(error: $source) -> $name {
+                let $v = <$storage as $crate::derive::Source>::wrap(error);
+                $name $(::$variant)? $payload
+            }
+        }
+        impl $crate::Downcast<$source> for $name {
+            fn get_ref(&self) -> Result<&$source, $crate::Mismatch> {
+                match self {
+                    $name $(::$variant)? $payload => $crate::derive::Source::borrow($v),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn get_mut(&mut self) -> Result<&mut $source, $crate::Mismatch> {
+                match self {
+                    $name $(::$variant)? $payload => $crate::derive::Source::borrow_mut($v),
+                    _ => Err($crate::Mismatch {}),
+                }
+            }
+            fn take(self) -> Result<$source, Self> {
+                match self {
+                    $name $(::$variant)? $payload => match $crate::derive::Source::extract($v) {
+                        Ok(e) => Ok(e), Err($v) => Err($name $(::$variant)? $payload),
+                    },
+                    other => Err(other),
+                }
+            }
+        }
+    };
+    (@named_from [$($path:tt)*] $($fields:tt)*) => {
+        $crate::error_enum!(@check_fields $($fields)*);
+    };
+    (@check_fields) => {};
+    (@check_fields ([from] $field:ident $ty:ty) $($tail:tt)*) => {
+        $crate::error_enum!(@invalid "a conversion requires a single field");
+    };
+    (@check_fields $head:tt $($tail:tt)*) => { $crate::error_enum!(@check_fields $($tail)*); };
+    (@select [$($action:tt)*] [] ([from] $field:ident $copy:ident)) => {
+        $crate::error_enum!(@select [$($action)*] [$field])
+    };
+    // Explicit #[source] wins regardless of declaration order. Remember
+    // a field named source only as a fallback until the scan finishes.
+    (@select [$($action:tt)*] [] ([] source $field:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [implicit $field] $($tail)*)
+    };
+    (@select [$($action:tt)*] [implicit $field:ident]) => {
+        $crate::error_enum!(@select [$($action)*] [$field])
+    };
+    (@select [$($action:tt)*] [implicit $field:ident] ([] $other:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [implicit $field] $($tail)*)
+    };
+    (@select [$($action:tt)*] [$(implicit $candidate:ident)?] ([source] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [$field] $($tail)*)
+    };
+    (@select [$($action:tt)*] [$cause:ident] ([source] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@invalid "a variant may have only one source")
+    };
+    (@select [$($action:tt)*] [$($cause:ident)?] ([] $field:ident $copy:ident) $($tail:tt)*) => {
+        $crate::error_enum!(@select [$($action)*] [$($cause)?] $($tail)*)
+    };
+    (@select [origin] [$cause:ident]) => { $crate::derive::Source::source_origin($cause) };
+    (@select [origin] []) => { core::Option::None };
+    (@select [lookup $i:ident (transparent)] [$cause:ident]) => {
+        $crate::downcast::Lookup::report($cause, $i)
+    };
+    (@select [lookup $i:ident ($($parts:tt)*)] [$cause:ident]) => {
+        $crate::downcast::Lookup::source($cause, $i - 1)
+    };
+    (@select [lookup $i:ident ($($parts:tt)*)] []) => { Err($crate::Mismatch {}) };
+    (@select [depth ($($parts:tt)*)] [$($cause:ident)?]) => {
+        $crate::error_depth!(($($parts)*) $($cause)?)
+    };
+    (@select [frame $out:ident $i:ident ($($parts:tt)*) $({ $($field:ident),* })?] [$($cause:ident)?]) => {
+        $crate::error_frame!($out, $i, ($($parts)*) $($cause)? $({ $($field),* })?);
+    };
+    // Expand a shared enum label before normalizing individual variants.
+    (#[error($($label:tt)*)] $visibility:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::error_enum!(@defaults [$visibility enum $name] [$($label)*] [] $($body)* ,);
+    };
+    (@defaults [$($head:tt)*] $label:tt [$($done:tt)*] $(,)?) => {
+        $crate::error_enum!($($head)* { $($done)* });
+    };
+    (@defaults $head:tt $label:tt [$($done:tt)*] #[error($($own:tt)*)] $variant:ident
+        $(($($tuple:tt)*))? $({$($named:tt)*})?, $($tail:tt)*) => {
+        $crate::error_enum!(@defaults $head $label [$($done)* #[error($($own)*)] $variant
+            $(($($tuple)*))? $({$($named)*})?,] $($tail)*);
+    };
+    (@defaults $head:tt [$($label:tt)*] [$($done:tt)*] $variant:ident
+        $(($($tuple:tt)*))? $({$($named:tt)*})?, $($tail:tt)*) => {
+        $crate::error_enum!(@defaults $head [$($label)*] [$($done)* #[error($($label)*)] $variant
+            $(($($tuple)*))? $({$($named)*})?,] $($tail)*);
+    };
+    // Assign hygienic bindings to ordinary tuple fields. Keep source
+    // annotations separate so only marked payloads extend the cause chain.
+    ($visibility:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::error_enum!(@parse [$visibility enum $name] [] $($body)* ,);
+    };
+    (@parse [$($head:tt)*] [$($done:tt)*] $(,)?) => {
+        $crate::error_enum!(@emit $($head)* { $($done)* });
+    };
+    (@parse $head:tt [$($done:tt)*] #[error(transparent)] $variant:ident
+        ($ty:ty $(,)?), $($rest:tt)*) => {
+        $crate::error_enum!(@parse $head [$($done)* #[error(transparent)] $variant(#[source] $ty),] $($rest)*);
+    };
+    (@parse $head:tt [$($done:tt)*] #[error(transparent)] $variant:ident
+        { $field:ident: $ty:ty $(,)? }, $($rest:tt)*) => {
+        $crate::error_enum!(@parse $head [$($done)* #[error(transparent)] $variant { #[source] $field: $ty },] $($rest)*);
+    };
+    (@parse $head:tt [$($done:tt)*] #[error($($parts:tt)*)] $variant:ident
+        (#[$marker:ident] $ty:ty $(,)?), $($rest:tt)*) => {
+        $crate::error_enum!(@parse $head [$($done)* #[error($($parts)*)] $variant(#[$marker] $ty),] $($rest)*);
+    };
+    (@parse [$($head:tt)*] [$($done:tt)*] #[error($($parts:tt)*)] $variant:ident
+        ($($(#[$attr:ident])? $ty:ty),+ $(,)?), $($rest:tt)*) => {
+        $crate::error_enum!(@bind [$($head)*] [$($done)*] [#[error($($parts)*)] $variant]
+            [$($rest)*] [] [a b c d e f g h] $([$($attr)?] $ty,)+);
+    };
+    (@bind $head:tt $done:tt $variant:tt $rest:tt [$($fields:tt)*]
+        [$field:ident $($more:ident)*] [$($attr:ident)?] $ty:ty, $($types:tt)*) => {
+        $crate::error_enum!(@bind $head $done $variant $rest [$($fields)* ($field [$($attr)?] $ty)]
+            [$($more)*] $($types)*);
+    };
+    (@bind $head:tt [$($done:tt)*] [$($variant:tt)*] [$($rest:tt)*] [$($fields:tt)*] $more:tt) => {
+        $crate::error_enum!(@parse $head [$($done)* $($variant)* [$($fields)*],] $($rest)*);
+    };
+    (@parse $head:tt [$($done:tt)*] #[error($($parts:tt)*)] $variant:ident
+        $(($($tuple:tt)*))? $({$($named:tt)*})?, $($rest:tt)*) => {
+        $crate::error_enum!(@parse $head [$($done)* #[error($($parts)*)] $variant
+            $(($($tuple)*))? $({$($named)*})?,] $($rest)*);
+    };
+    (@select [frame $out:ident $i:ident ($pattern:literal) [$($arg:ident),+]] []) => {
+        if $i == 0 { $out.fields($pattern, $crate::arguments!($($arg),+)); }
+    };
+    (@select [frame $out:ident $i:ident ($pattern:literal) [$($arg:ident),+]] [$cause:ident]) => {
+        if $i == 0 {
+            let $cause = $crate::derive::SourceDisplay($cause);
+            $out.fields($pattern, $crate::arguments!($($arg),+));
+        } else {
+            $crate::derive::Source::source_at($cause, $i - 1, $out);
+        }
+    };
+    (@emit $visibility:vis enum $name:ident {
         $(
             #[error($($parts:tt)*)]
-            $variant:ident $((#[$marker:ident] $source:ty))?
-                $({ $($field:ident: $ty:ty),* $(,)? })?
+            $variant:ident $((#[$marker:ident] $source:ty))? $([$(($arg:ident [$($tag:ident)?] $plain:ty))+])?
+                $({ $($(#[$attr:ident])? $field:ident: $ty:ty),* $(,)? })?
         ),+ $(,)?
     }) => {
         #[derive(Drop)]
         $visibility enum $name {
-            $($variant $(($source))? $({ $($field: $ty),* })?,)*
+            $($variant $(($source))? $(($($plain),+))? $({ $($field: $ty),* })?,)*
         }
 
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $($($crate::error_enum!(@check_fields $(([$($tag)?] $arg $plain))+);)?)*
+        $crate::context_sources!(@collect $name, []
+            $( $(([$marker] $source))? $($( ([$($attr)?] $ty) )*)? )*);
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                match this {
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [lookup index ($($parts)*)] [$($marker)?]
+                            $($( ([$($tag)?] $arg $arg) )+)? $($( ([$($attr)?] $field $field) )*)?)
+                    },)*
+                }
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::derive::describe_frames(self, out);
             }
 
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                match self {
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [origin] [$($marker)?]
+                            $($( ([$($tag)?] $arg $arg) )+)? $($( ([$($attr)?] $field $field) )*)?)
+                    },)*
+                }
+            }
             fn depth(&self) -> usize {
                 match self {
-                    $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_depth!(($($parts)*) $($marker)?)
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [depth ($($parts)*)] [$($marker)?]
+                            $($( ([$($tag)?] $arg $arg) )+)? $($( ([$($attr)?] $field $field) )*)?)
                     },)*
                 }
             }
 
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
                 match self {
-                    $($name::$variant $(($marker))? $({ $($field),* })? => {
-                        $crate::error_frame!(out, index, ($($parts)*) $($marker)? $({ $($field),* })?);
+                    $($name::$variant $(($marker))? $(($($arg),+))? $({ $($field),* })? => {
+                        $crate::error_enum!(@select [frame out index ($($parts)*) $([$($arg),+])? $({ $($field),* })?]
+                            [$($marker)?] $($( ([$($tag)?] $arg $arg) )+)? $($( ([$($attr)?] $field $field) )*)?);
                     },)*
                 }
             }
         }
+        $($($crate::error_enum!(@named_from [$name :: $variant] $(([$($attr)?] $field $ty))*);)?)*
         $($($crate::convert_source!($name, $variant, $marker, $source);)?)*
     };
 }
@@ -107,12 +355,19 @@ macro_rules! error_enum {
 #[macro_export]
 macro_rules! Error {
     derive() ($visibility:vis struct $name:ident($inner_visibility:vis $source:ty);) => {
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!($name, $source);
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                $crate::downcast::Lookup::report(&this.0, index)
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::Report::describe(&self.0, out);
             }
 
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
             fn depth(&self) -> usize { $crate::Report::depth(&self.0) }
 
             fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
@@ -134,10 +389,22 @@ macro_rules! Error {
         $($variant:ident($source:ty)),+ $(,)?
     }) => {
         $crate::downcast!($name);
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                match this {
+                    $($name::$variant(source) => $crate::downcast::Lookup::report(source, index),)*
+                }
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 match self {
                     $($name::$variant(source) => $crate::Report::describe(source, out),)*
+                }
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                match self {
+                    $($name::$variant(source) => $crate::Report::origin(source),)*
                 }
             }
             fn depth(&self) -> usize {
@@ -149,6 +416,136 @@ macro_rules! Error {
                 match self {
                     $($name::$variant(source) => $crate::Report::describe_at(source, index, out),)*
                 }
+            }
+        }
+    };
+}
+
+/// A named struct whose display and source follow the same rules as an
+/// error_enum! variant. Plain fields may carry additional context.
+#[macro_export]
+macro_rules! error_struct {
+    (#[error(transparent)] $visibility:vis struct $name:ident ($vis:vis $ty:ty $(,)?);) => {
+        $crate::error_struct!(#[error(transparent)] $visibility struct $name(#[source] $vis $ty););
+    };
+    (#[error(transparent)] $visibility:vis struct $name:ident { $vis:vis $field:ident: $ty:ty $(,)? }) => {
+        $crate::error_struct!(#[error(transparent)] $visibility struct $name { #[source] $vis $field: $ty });
+    };
+
+    (#[error($pattern:literal)] $visibility:vis struct $name:ident;) => {
+        #[derive(Drop)]
+        $visibility struct $name;
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        impl $crate::Report for $name {
+            $crate::leaf_frame!();
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                out.fields($pattern, $crate::arguments!());
+            }
+        }
+    };
+
+    (#[error($($parts:tt)*)] $visibility:vis struct $name:ident (#[$marker:ident] $vis:vis $ty:ty $(,)?);) => {
+        #[derive(Drop)]
+        $visibility struct $name($vis $ty);
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!(@collect $name, [] ([$marker] $ty));
+        $crate::impl_into_error!($name);
+        $crate::error_struct!(@source $marker $name $ty);
+        impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                let cause = &this.0;
+                $crate::error_enum!(@select [lookup index ($($parts)*)] [cause])
+            });
+
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let cause = &self.0;
+                $crate::derive::Source::source_origin(cause)
+            }
+            fn depth(&self) -> usize {
+                let cause = &self.0;
+                $crate::error_depth!(($($parts)*) cause)
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                let cause = &self.0;
+                $crate::error_frame!(out, index, ($($parts)*) cause);
+            }
+        }
+    };
+    (@source source $name:ident $ty:ty) => {};
+    (@source from $name:ident $ty:ty) => {
+        $crate::error_enum!(@conversion [$name] $ty, value (value));
+    };
+
+    (#[error($pattern:literal)] $visibility:vis struct $name:ident ($($(#[$attr:ident])? $vis:vis $ty:ty),+ $(,)?);) => {
+        #[derive(Drop)]
+        $visibility struct $name($($vis $ty),+);
+        $crate::downcast!($name);
+        $crate::impl_into_error!($name);
+        $crate::error_enum!(@check_fields $(([$($attr)?] field $ty))+);
+        $crate::error_struct!(@tuple $name $pattern [] [a b c d e f g h] $([$($attr)?] $ty,)+);
+    };
+    (@tuple $name:ident $pattern:literal [$($done:tt)*] [$next:ident $($more:ident)*] $attr:tt $ty:ty, $($rest:tt)*) => {
+        $crate::error_struct!(@tuple $name $pattern [$($done)* ($next $attr)] [$($more)*] $($rest)*);
+    };
+    (@tuple $name:ident $pattern:literal [$(($field:ident $attr:tt))+] $more:tt) => {
+        impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                let $name($($field),+) = this;
+                $crate::error_enum!(@select [lookup index ($pattern)] [] $(($attr $field $field))+)
+            });
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let $name($($field),+) = self;
+                $crate::error_enum!(@select [origin] [] $(($attr $field $field))+)
+            }
+            fn depth(&self) -> usize {
+                let $name($($field),+) = self;
+                $crate::error_enum!(@select [depth ($pattern)] [] $(($attr $field $field))+)
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                let $name($($field),+) = self;
+                $crate::error_enum!(@select [frame out index ($pattern) [$($field),+]] [] $(($attr $field $field))+);
+            }
+        }
+    };
+
+    (#[error($($parts:tt)*)] $visibility:vis struct $name:ident {
+        $($(#[$attr:ident])? $vis:vis $field:ident: $ty:ty),+ $(,)?
+    }) => {
+        #[derive(Drop)]
+        $visibility struct $name { $($vis $field: $ty,)+ }
+
+        $crate::downcast!(@exact $name);
+        $crate::context_sources!(@collect $name, [] $(([$($attr)?] $ty))+);
+        $crate::impl_into_error!($name);
+        $crate::error_enum!(@named_from [$name] $(([$($attr)?] $field $ty))+);
+        impl $crate::Report for $name {
+            $crate::leaf_frame!(@wrapper this index {
+                let $name { $($field,)+ } = this;
+                $crate::error_enum!(@select [lookup index ($($parts)*)] [] $(([$($attr)?] $field $field))+)
+            });
+
+            fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
+                $crate::derive::describe_frames(self, out);
+            }
+            fn origin(&self) -> core::Option<&$crate::Location> {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [origin] [] $(([$($attr)?] $field $field))+)
+            }
+            fn depth(&self) -> usize {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [depth ($($parts)*)] [] $(([$($attr)?] $field $field))+)
+            }
+            fn describe_at<const N: usize>(&self, index: usize, out: &mut $crate::Message<N>) {
+                let $name { $($field,)+ } = self;
+                $crate::error_enum!(@select [frame out index ($($parts)*) { $($field),+ }]
+                    [] $(([$($attr)?] $field $field))+);
             }
         }
     };

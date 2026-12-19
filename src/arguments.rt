@@ -2,9 +2,35 @@
 //! select a value from this list without erasing its type or allocating.
 use crate::{Report, Message, FormatError, FormatErrorKind};
 
-pub struct Key { start: usize, end: usize, index: usize }
+#[derive(Drop)]
+pub struct Key {
+    start: usize, end: usize, index: usize,
+    align: u8, fill: [u8; 4], size: usize, plus: bool,
+    alternate: bool, zero: bool, width: usize, precision: core::Option<usize>, kind: u8, debug: bool,
+}
+
+// Reject overlong encodings, surrogate code points and values above U+10FFFF.
+fn scalar_size<const M: usize>(bytes: &[u8; M], start: usize) -> usize {
+    if start >= M { return 0; }
+    let first = bytes[start];
+    if first < 128 { return 1; }
+    if first < 194 || first > 244 { return 0; }
+    let size = if first < 224 { 2usize } else if first < 240 { 3usize } else { 4usize };
+    if size > M - start { return 0; }
+    let second = bytes[start + 1];
+    if (first == 224 && second < 160) || (first == 237 && second > 159)
+        || (first == 240 && second < 144) || (first == 244 && second > 143) { return 0; }
+    let mut i = 1usize;
+    while i < size {
+        if bytes[start + i] & 192 != 128 { return 0; }
+        i += 1;
+    }
+    size
+}
 
 fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
+
+fn alignment(byte: u8) -> bool { byte == b'<' || byte == b'>' || byte == b'^' }
 
 fn ident(byte: u8) -> bool {
     byte == b'_' || (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z')
@@ -20,17 +46,16 @@ fn fits(index: usize, next: usize) -> bool
 
 impl Key {
     // The scanner stopped immediately after the opening brace.
-    pub(crate) fn read<const M: usize>(
-        bytes: &[u8; M], cursor: &mut usize, implicit: &mut usize
+    pub(crate) fn read<A: Arguments, const M: usize>(
+        bytes: &[u8; M], cursor: &mut usize, implicit: &mut usize, args: &mut A
     ) -> Result<Key, FormatError> {
         let start = *cursor;
         let invalid = FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: start - 1 };
         if start >= M { return Err(invalid); }
         let mut end = start;
         let mut index = 0usize;
-        if bytes[start] == b'}' {
-            index = *implicit;
-            *implicit += 1;
+        if bytes[start] == b'}' || bytes[start] == b':' {
+            // A star precision consumes its argument before this value.
         } else if digit(bytes[start]) {
             while *cursor < M && digit(bytes[*cursor]) {
                 let next = (bytes[*cursor] - b'0') as usize;
@@ -44,27 +69,211 @@ impl Key {
             }
             end = *cursor;
         } else { return Err(invalid); }
+        let mut align = 0u8;
+        let mut fill = [b' '; 4];
+        let mut size = 1usize;
+        let mut plus = false;
+        let mut alternate = false;
+        let mut zero = false;
+        let mut width = 0usize;
+        let mut precision = core::Option::None;
+        let mut kind = 0u8;
+        let mut debug = false;
+        if *cursor < M && bytes[*cursor] == b':' {
+            *cursor += 1;
+            let len = scalar_size(bytes, *cursor);
+            if len > 0 && *cursor + len < M && alignment(bytes[*cursor + len]) && bytes[*cursor] != b'}' {
+                if bytes[*cursor] == b'{' { return Err(invalid); }
+                size = len;
+                let mut j = 0usize;
+                while j < len { fill[j] = bytes[*cursor + j]; j += 1; }
+                align = bytes[*cursor + len];
+                *cursor += len + 1;
+            } else if *cursor < M && alignment(bytes[*cursor]) {
+                align = bytes[*cursor];
+                *cursor += 1;
+            }
+            if *cursor < M && (bytes[*cursor] == b'+' || bytes[*cursor] == b'-') {
+                plus = bytes[*cursor] == b'+';
+                *cursor += 1;
+            }
+            if *cursor < M && bytes[*cursor] == b'#' {
+                alternate = true;
+                *cursor += 1;
+            }
+            zero = *cursor < M && bytes[*cursor] == b'0'
+                && (*cursor + 1 >= M || bytes[*cursor + 1] != b'$');
+            if zero { *cursor += 1; }
+            width = match count(bytes, cursor, args, start - 1, false) {
+                Ok(n) => n, Err(e) => return Err(e),
+            };
+            if *cursor < M && bytes[*cursor] == b'.' {
+                *cursor += 1;
+                let limit = if *cursor < M && bytes[*cursor] == b'*' {
+                    *cursor += 1;
+                    let arg = *implicit;
+                    *implicit += 1;
+                    args.count_at(bytes, 0, 0, arg, 0, start - 1)
+                } else { count(bytes, cursor, args, start - 1, true) };
+                precision = match limit { Ok(n) => core::Option::Some(n), Err(e) => return Err(e) };
+            }
+            if *cursor < M && bytes[*cursor] != b'}' {
+                kind = bytes[*cursor];
+                *cursor += 1;
+                if kind == b'?' {
+                    debug = true;
+                    kind = 0;
+                } else if kind == b'x' || kind == b'X' {
+                    if *cursor < M && bytes[*cursor] == b'?' {
+                        debug = true;
+                        *cursor += 1;
+                    }
+                } else if kind != b'o' && kind != b'b' { return Err(invalid); }
+            }
+        }
         if *cursor >= M || bytes[*cursor] != b'}' { return Err(invalid); }
         *cursor += 1;
-        Ok(Key { start, end, index })
+        if bytes[start] == b'}' || bytes[start] == b':' {
+            index = *implicit;
+            *implicit += 1;
+        }
+        Ok(Key { start, end, index, align, fill, size, plus, alternate, zero, width, precision, kind, debug })
     }
 
-    fn matches<const M: usize>(&self, bytes: &[u8; M], index: usize, name: &'static str) -> bool {
-        if self.start == self.end { return self.index == index; }
-        if self.end - self.start != name.len() { return false; }
-        let mut i = 0usize;
-        while i < name.len() {
-            if name.as_bytes()[i] != bytes[self.start + i] { return false; }
+    fn emit<T: Report, const N: usize>(&self, value: &T, out: &mut Message<N>) -> Result<bool, FormatError> {
+        let mut bits = 0u128;
+        let numeric = match value.integer_bits() {
+            core::Option::Some(n) => { bits = n; true },
+            core::Option::None => false,
+        };
+        // Error reports own their multiline layout. Scalar debug output
+        // shares Display sign, precision and padding rules.
+        if self.debug && !numeric && !value.debug_as_display() {
+            value.describe_debug(out, self.alternate);
+            return Ok(true);
+        }
+        if !numeric && self.kind != 0 && !self.debug {
+            return Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset: self.start - 1 });
+        }
+        let start = out.len;
+        if self.width > N - start { out.full = true; return Ok(true); }
+        let mut prefix = 0usize;
+        if self.kind == 0 || !numeric {
+            if let core::Option::Some(limit) = self.precision {
+                value.describe_precision(out, limit, self.alternate);
+            } else if self.alternate { value.describe(out); } else { value.describe_at(0, out); }
+            if out.len > start && out.bytes[start] == b'-' { prefix = 1; }
+        } else {
+            let radix = if self.kind == b'b' { 2u128 } else if self.kind == b'o' { 8u128 } else { 16u128 };
+            if self.alternate {
+                out.byte(b'0');
+                out.byte(if self.kind == b'X' { b'x' } else { self.kind });
+                prefix = 2;
+            }
+            let mut digits = [0u8; 128];
+            let mut count = 0usize;
+            loop {
+                let d = (bits % radix) as usize;
+                digits[count] = if self.kind == b'X' { b"0123456789ABCDEF"[d] } else { b"0123456789abcdef"[d] };
+                count += 1;
+                bits = bits / radix;
+                if bits == 0 { break; }
+            }
+            while count > 0 { count -= 1; out.byte(digits[count]); }
+        }
+        if out.full { return Ok(true); }
+        if numeric && self.plus && (self.kind != 0 || prefix == 0) {
+            if out.len == N { out.full = true; return Ok(true); }
+            let mut pos = out.len;
+            while pos > start { out.bytes[pos] = out.bytes[pos - 1]; pos -= 1; }
+            out.bytes[start] = b'+';
+            out.len += 1;
+            prefix += 1;
+        }
+        if self.width == 0 { return Ok(true); }
+        // Width is measured in scalar values for UTF-8, capacity in bytes.
+        let mut width = 0usize;
+        let mut pos = start;
+        while pos < out.len {
+            if out.bytes[pos] & 192 != 128 { width += 1; }
+            pos += 1;
+        }
+        if width >= self.width { return Ok(true); }
+        let chars = self.width - width;
+        let zero = self.zero && numeric;
+        let size = if zero { 1usize } else { self.size };
+        if chars > (N - out.len) / size { out.full = true; return Ok(true); }
+        let pad = chars * size;
+        let left = if zero || self.align == b'>' || (self.align == 0 && numeric) { pad }
+            else if self.align == b'^' { (chars / 2) * size } else { 0usize };
+        // Numeric zero padding follows the sign and radix prefix.
+        let at = if zero { start + prefix } else { start };
+        let mut i = out.len;
+        while i > at { i -= 1; out.bytes[i + left] = out.bytes[i]; }
+        while i < at + left {
+            out.bytes[i] = if zero { b'0' } else { self.fill[(i - at) % size] };
             i += 1;
         }
-        true
+        i = out.len + left;
+        while i < out.len + pad { out.bytes[i] = self.fill[(i - out.len) % size]; i += 1; }
+        out.len += pad;
+        Ok(true)
     }
+
 }
 
-pub trait Arguments {
+fn matches<const M: usize>(bytes: &[u8; M], start: usize, end: usize, wanted: usize, index: usize, name: &'static str) -> bool {
+    if start == end { return wanted == index; }
+    if end - start != name.len() { return false; }
+    let mut i = 0usize;
+    while i < name.len() {
+        if name.as_bytes()[i] != bytes[start + i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn count<A: Arguments, const M: usize>(bytes: &[u8; M], cursor: &mut usize, args: &mut A, offset: usize, required: bool) -> Result<usize, FormatError> {
+    let start = *cursor;
+    let invalid = FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset };
+    let mut n = 0usize;
+    let mut end = start;
+    if start < M && ident(bytes[start]) {
+        while end < M && (ident(bytes[end]) || digit(bytes[end])) { end += 1; }
+        // A bare x, X, o or b can be the presentation type.
+        if end >= M || bytes[end] != b'$' {
+            if required { return Err(invalid); }
+            return Ok(0);
+        }
+        *cursor = end;
+    } else {
+        while *cursor < M && digit(bytes[*cursor]) {
+            let next = (bytes[*cursor] - b'0') as usize;
+            if !fits(n, next) { return Err(invalid); }
+            n = n * 10 + next;
+            *cursor += 1;
+        }
+    }
+    if start == *cursor && required { return Err(invalid); }
+    if start < *cursor && *cursor < M && bytes[*cursor] == b'$' {
+        *cursor += 1;
+        return args.count_at(bytes, start, end, n, 0, offset);
+    }
+    Ok(n)
+}
+
+pub trait Arguments: Drop {
+    fn count_at<const M: usize>(&mut self, _bytes: &[u8; M], _start: usize, _end: usize, _wanted: usize, _index: usize, offset: usize) -> Result<usize, FormatError> {
+        Err(FormatError { kind: FormatErrorKind::MissingArgument, offset })
+    }
     fn write<const M: usize, const N: usize>(
         &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
     ) -> bool;
+    fn write_checked<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> Result<bool, FormatError> {
+        Ok(self.write(key, pattern, index, out))
+    }
     fn all_used(&self) -> bool;
 }
 
@@ -78,12 +287,15 @@ impl Arguments for End {
     fn all_used(&self) -> bool { true }
 }
 
-#[derive(Drop)]
 pub struct Argument<'a, T, A> {
     name: &'static str,
     value: &'a T,
     rest: A,
     used: bool,
+}
+
+impl<'a, T, A: Drop> Drop for Argument<'a, T, A> {
+    fn drop(&mut self) {}
 }
 
 pub fn argument<'a, T: Report, A: Arguments>(
@@ -93,15 +305,31 @@ pub fn argument<'a, T: Report, A: Arguments>(
 }
 
 impl<'a, T: Report, A: Arguments> Arguments for Argument<'a, T, A> {
+    fn count_at<const M: usize>(&mut self, bytes: &[u8; M], start: usize, end: usize, wanted: usize, index: usize, offset: usize) -> Result<usize, FormatError> {
+        if matches(bytes, start, end, wanted, index, self.name) {
+            self.used = true;
+            return match self.value.format_count() {
+                core::Option::Some(n) => Ok(n),
+                _ => Err(FormatError { kind: FormatErrorKind::InvalidPlaceholder, offset }),
+            };
+        }
+        self.rest.count_at(bytes, start, end, wanted, index + 1, offset)
+    }
+
     fn write<const M: usize, const N: usize>(
         &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
     ) -> bool {
-        if key.matches(pattern, index, self.name) {
+        match self.write_checked(key, pattern, index, out) { Ok(b) => b, Err(_) => false }
+    }
+
+    fn write_checked<const M: usize, const N: usize>(
+        &mut self, key: &Key, pattern: &[u8; M], index: usize, out: &mut Message<N>
+    ) -> Result<bool, FormatError> {
+        if matches(pattern, key.start, key.end, key.index, index, self.name) {
             self.used = true;
-            self.value.describe(out);
-            return true;
+            return key.emit(self.value, out);
         }
-        self.rest.write(key, pattern, index + 1, out)
+        self.rest.write_checked(key, pattern, index + 1, out)
     }
 
     fn all_used(&self) -> bool { self.used && self.rest.all_used() }

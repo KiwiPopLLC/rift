@@ -1,4 +1,4 @@
-use rift::{Report, Error, Text, Context, ParseIntError, render, parse_u32, Message};
+use rift::{OptionContext, Report, Error, Text, Context, ParseIntError, render, parse_u32, Message};
 
 fn equal<E: Report, const M: usize>(error: &E, expected: &[u8; M]) -> bool {
     let mut rendered = [0u8; 80];
@@ -23,15 +23,61 @@ fn expensive(n: &mut u32) -> &'static [u8; 4] {
     b"test"
 }
 
+#[derive(Drop)]
 struct Status { code: usize }
+impl Status {
+    fn code(&self) -> usize { self.code }
+}
 impl Report for Status {
+    rift::leaf_frame!();
     fn describe<const N: usize>(&self, output: &mut Message<N>) {
         output.text(b"HTTP ");
         output.decimal(self.code);
     }
 }
 
+fn offline() -> Status { Status { code: 503 } }
+
 pub fn check_chain() -> u8 {
+    let label = [b'u', b'p'];
+    let e = Error::new(offline()).context(&label);
+    match e.source() {
+        core::Option::Some(f) => match f.downcast_ref::<Status>() {
+            Ok(status) => if status.code != 503 { return 215; }, _ => return 216,
+        },
+        _ => return 217,
+    }
+    let e = Error::new(Application::from(Configuration::from(Missing {})));
+    if !e.display().is::<Application>() || e.display().is::<Configuration>() { return 218; }
+    match e.source() { core::Option::Some(f) => if !f.is::<Missing>() { return 219; }, _ => return 220 }
+    let mut walk = e.chain().rev();
+    if let Ok(_) = walk.nth(18446744073709551615usize) { return 221; }
+    if !walk.is_empty() { return 222; }
+    let rc = detailed(); if rc != 0 { return rc; }
+    let mut n = 0u32;
+    match once(&mut n) { Err(e) => if !equal(&e, b"Condition failed: `inc(n) >= 2` (1 vs 2)") { return 234; }, _ => return 230 }
+    match difference(15, 3) { Err(e) => if !equal(&e, b"Condition failed: `a - b <= 10` (12 vs 10)") { return 235; }, _ => return 236 }
+    match pair(3, 5) { Err(e) => if !equal(&e, b"Condition failed: `a == b` (3 vs 5)") { return 237; }, _ => return 238 }
+    match logic(15, 3) { Err(e) => if !equal(&e, b"Condition failed: `a <= b || a - b <= 10`") { return 239; }, _ => return 240 }
+    if n != 1 { return 231; }
+    if let Err(_) = once(&mut n) { return 241; }
+    if n != 2 { return 242; }
+    match indirect(&1i32) { Err(e) => if !equal(&e, b"Condition failed: `*x == 2` (1 vs 2)") { return 243; }, _ => return 244 }
+    match explicit(&mut n) { Err(e) => if !equal(&e, b"fail") { return 245; }, _ => return 246 }
+    if n != 3 { return 247; }
+    match limit(5) { Err(e) => if !equal(&e, b"Condition failed: `count <= 3` (5 vs 3)") { return 232; }, _ => return 233 }
+    if let Err(_) = valid(true) { return 225; }
+    match valid(false) { Err(e) => if !equal(&e, b"Condition failed: `flag`") { return 226; }, _ => return 227 }
+    match positive(-1) { Err(e) => if !equal(&e, b"Condition failed: `n > 0` (-1 vs 0)") { return 228; }, _ => return 229 }
+    let missing: core::Option<u32> = core::Option::None;
+    match missing.with_context(offline) {
+        Err(e) => if !equal(&e, b"HTTP 503") { return 210; }, _ => return 211,
+    }
+    match core::Option::Some(7u32).context(b"missing") { Ok(7) => {}, _ => return 212 }
+    match parse_u32(b"x").with_context(offline) {
+        Err(e) => if !equal(&e, b"HTTP 503: expected a decimal digit at byte 0") { return 213; },
+        _ => return 214,
+    }
     let error = match parse_u32(b"x8").context(b"port") {
         Err(e) => e.context(b"server"),
         Ok(_) => return 20,
@@ -42,9 +88,22 @@ pub fn check_chain() -> u8 {
         ParseIntError::InvalidDigit { offset: 0, byte: b'x' } => {},
         _ => return 23,
     }
+    let mut buf = [0u8; 96];
+    let single = rift::anyhow(b"line\nnext").context(b"outer");
+    let n = match rift::render_debug(&single, &mut buf) { Ok(n) => n, _ => return 218 };
+    if !crate::matches(&buf, n, b"outer\n\nCaused by:\n    line\n    next") { return 219; }
+    let more = single.context(b"top");
+    let n = match rift::render_debug(&more, &mut buf) { Ok(n) => n, _ => return 220 };
+    if !crate::matches(&buf, n, b"top\n\nCaused by:\n    0: outer\n    1: line\n       next") { return 221; }
     let mut stack = error.chain();
     if stack.len() != 3 { return 24; }
     let top = match stack.next() { Ok(s) => s, Err(_) => return 25 };
+    let mut copy = stack.clone();
+    match copy.nth_back(1) { Ok(f) => if !equal(&f, b"port") { return 208; }, _ => return 209 }
+    if !copy.is_empty() { return 210; }
+    let mut all = error.chain();
+    if let Ok(_) = all.nth(3) { return 211; }
+    if !all.is_empty() { return 212; }
     let root = match stack.next_back() { Ok(s) => s, Err(_) => return 26 };
     let middle = match stack.next() { Ok(s) => s, Err(_) => return 27 };
     if !equal(&top, b"server") || !equal(&middle, b"port")
@@ -91,4 +150,149 @@ pub fn declarations() -> u8 {
     let cause = app.into_inner().into_source().into_source();
     if !equal(&cause, b"setting absent") { return 55; }
     0
+}
+
+fn valid(flag: bool) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(flag);
+    Ok(())
+}
+
+fn positive(n: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(n > 0);
+    Ok(())
+}
+
+fn inc(n: &mut u32) -> u32 {
+    *n += 1;
+    *n
+}
+
+fn once(n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(inc(n) >= 2);
+    Ok(())
+}
+
+fn limit(count: u32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(count <= 3);
+    Ok(())
+}
+
+fn difference(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a - b <= 10);
+    Ok(())
+}
+
+fn pair(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a == b);
+    Ok(())
+}
+
+fn logic(a: i32, b: i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(a <= b || a - b <= 10);
+    Ok(())
+}
+
+fn indirect(x: &i32) -> Result<(), Error<rift::Condition>> {
+    rift::ensure!(*x == 2);
+    Ok(())
+}
+
+fn explicit(n: &mut u32) -> Result<(), Error<Text<'static, 4>>> {
+    rift::ensure!(inc(n) == 2, b"fail",);
+    Ok(())
+}
+
+fn operands(which: u8, n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    let a = 3i32;
+    let b = 2i32;
+    let flag = false;
+    let s = offline();
+    let items = [7i32];
+    match which {
+        0 => rift::ensure!(inc(n) == inc(n)),
+        1 => rift::ensure!(-a == b),
+        2 => rift::ensure!(a < -2),
+        3 => rift::ensure!(a * b <= 5),
+        4 => rift::ensure!(a == b + 2),
+        5 => rift::ensure!(s.code == 200),
+        6 => rift::ensure!(items[0] > 8),
+        7 => rift::ensure!(flag && inc(n) == 3),
+        _ => rift::ensure!(!flag == false),
+    }
+    Ok(())
+}
+
+fn compound(which: u8, n: &mut u32) -> Result<(), Error<rift::Condition>> {
+    let actual = 3u32;
+    let s = offline();
+    match which {
+        0 => rift::ensure!(s.code() == 200,),
+        1 => rift::ensure!(inc(n) + 2 * inc(n) == actual),
+        2 => rift::ensure!(actual == 1 && inc(n) > 0),
+        3 => rift::ensure!(actual == 3 || inc(n) == 0),
+        _ => rift::ensure!((actual + 1) * 2 == 8),
+    }
+    Ok(())
+}
+
+fn detailed() -> u8 {
+    if !equal(&rift::format_err!(b"status {}", 503usize), b"status 503") { return 121; }
+    if !equal(&rift::format_err!("offline"), b"offline") { return 122; }
+    match rift::format_err!(42u32).downcast::<u32>() {
+        Ok(42) => {}, _ => return 123,
+    }
+    let mut count = 0u32;
+    match compound(0, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `s.code() == 200` (503 vs 200)") { return 124; },
+        _ => return 125,
+    }
+    match compound(1, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `inc(n) + 2 * inc(n) == actual` (5 vs 3)") { return 126; },
+        _ => return 127,
+    }
+    match compound(2, &mut count) {
+        Err(e) => if !equal(&e, b"Condition failed: `actual == 1 && inc(n) > 0`") { return 128; },
+        _ => return 129,
+    }
+    if let Err(_) = compound(3, &mut count) { return 130; }
+    if let Err(_) = compound(4, &mut count) { return 131; }
+    if count != 2 { return 132; }
+    let mut n = 0u32;
+    match operands(0, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `inc(n) == inc(n)` (1 vs 2)") { return 101; },
+        _ => return 111,
+    }
+    match operands(1, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `-a == b` (-3 vs 2)") { return 102; },
+        _ => return 112,
+    }
+    match operands(2, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a < -2` (3 vs -2)") { return 103; },
+        _ => return 113,
+    }
+    match operands(3, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a * b <= 5` (6 vs 5)") { return 104; },
+        _ => return 114,
+    }
+    match operands(4, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `a == b + 2` (3 vs 4)") { return 105; },
+        _ => return 115,
+    }
+    match operands(5, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `s.code == 200` (503 vs 200)") { return 106; },
+        _ => return 116,
+    }
+    match operands(6, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `items[0] > 8` (7 vs 8)") { return 107; },
+        _ => return 117,
+    }
+    match operands(7, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `flag && inc(n) == 3`") { return 108; },
+        _ => return 118,
+    }
+    match operands(8, &mut n) {
+        Err(e) => if !equal(&e, b"Condition failed: `!flag == false` (true vs false)") { return 109; },
+        _ => return 119,
+    }
+    if n == 2 { 0 } else { 120 }
 }

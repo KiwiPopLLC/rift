@@ -4,6 +4,8 @@ Rift attaches typed error context to a [Rattle](https://github.com/anthropics/ra
 `Result`. A field label borrows its byte array, and the wrapper owns the
 original cause. Callers can render an explanation and still match the cause.
 
+[anyhow and thiserror compatibility and remaining differences](PARITY.md)
+
 ```rattle
 use rift::{field, parse_u32, render, ParseIntError};
 
@@ -178,7 +180,35 @@ insufficient capacity still leaves the caller's destination unchanged.
 The incremental `Template::argument` interface accepts only sequential
 placeholders. See the [named field tests](tests/named.rt).
 
-Format specifiers and backtrace capture remain open.
+Integer arguments support decimal width, binary, octal and hex (both
+cases), alternate prefixes and zero padding. For example, `{code:#06x}`
+renders 42 as `0x002a`. Negative non-decimal values retain their original
+bit width. A width beyond the remaining buffer reports capacity at the
+opening brace. Display placeholders accept left, right and center alignment
+with a single UTF-8 scalar as fill. Width counts Unicode scalar values for UTF-8 text, while
+the output buffer counts bytes. For example, `{:*^8}` renders -42 as
+`**-42***`. Numeric `+` and zero padding keep the sign before the radix
+prefix, so `{:+#08x}` renders 42 as `+0x0002a`. Dynamic width and precision
+accept `usize` arguments such as `{value:width$.precision$}` or `{0:1$}`.
+In `{:.*}` the precision consumes the next implicit argument before the
+value. Missing counts and invalid types report errors at the opening brace.
+Integer debug formats accept signs, alignment, zero padding, and lower
+or uppercase hex such as `{:#06x?}` for `0x002a`. Boolean debug output
+supports precision and alignment. Error reports keep their multiline
+layout even if a width is supplied. Noninteger radix display formats
+are unsupported.
+
+Literal display precision such as `{:.2}` keeps at most two Unicode scalar
+values in UTF-8 text or a boolean spelling. Truncation happens before
+alignment and capacity checks. For example, `{:*^5.2}` formats `abc` as
+`*ab**`. Integers ignore precision. A custom `Report` can override
+`describe_precision` to honor it. The default preserves its ordinary
+display. Backtrace capture remains open.
+
+In a single-source variant, `#[error(b"port {0}")]` interpolates the
+source's first display frame. The chain still includes that source, so
+rendering the entire chain can show the cause twice, as with Rust
+thiserror and anyhow. See [source cases](tests/derive.rt).
 
 ## Recovering a typed source
 
@@ -206,34 +236,286 @@ fn main() -> u8 {
 Use `downcast_ref::<T>()` or `downcast_mut::<T>()` to borrow the source.
 Both return `Err(Mismatch {})` for a different variant. An owned
 `downcast::<T>()` returns the source on success and the whole original
-error on failure. Borrowed labels, owned context and nested `Error`
-wrappers forward these operations. Successful extraction drops the labels.
+error on failure. Byte-array labels and nested `Error` wrappers forward
+these operations. Typed context checks the label first. Successful
+extraction drops the other parts of the error.
 
-The compiler checks the set of possible targets through `Downcast<T>`.
+For a bare cause the compiler checks the possible targets through `Downcast<T>`.
 `error_enum!` registers each `#[from]` variant. A single-source tuple
 wrapper from `error!` or `#[derive(rift::Error)]` exposes its immediate
 source. For a custom leaf use `rift::downcast!(MyError);`. For a
 single-field variant use `rift::downcast!(App::Config, Config);`.
 Register at most one variant per target type. Extract nested application
-wrappers one at a time. Arbitrary unregistered types cannot be queried.
+wrappers one at a time. A bare cause requires a registered target.
 
 The [recovery tests](tests/recovery.rt) check mutation, mismatches,
 typed conversion and preservation of the rendered context on failure.
 
+Import `Context` for `result.with_context(make)` and `OptionContext` for
+`option.context(label)` or `option.with_context(make)`. A zero-argument
+function supplies the lazy label only on failure. The result form preserves
+the typed cause. The missing-option form stores the label as the error.
+
 ## Build and test
 
-All executable source, including the tests, is Rattle. The [crates](crates)
-file lists crate roots and their dependencies in the format read by the
-[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
+Use the [self-hosted Rattle compiler at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source)
+on x86-64 Linux. Put its `rattle/build` directory on `PATH` and run these
+commands in Bash from the repository root.
 
-Build AnTT for that revision. Set `ANTT` to its absolute executable path
-and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
-spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
-`UNCOMPILED` at an empty file so unsupported items fail the build.
+```bash
+manifest=crates
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' "$manifest")
+rattle build --unproved --crate-name app --output ./test-app \
+    --library-crates core,os "${inputs[@]}" && ./test-app
+```
 
-From the repository root, invoke the compiler as
-`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
-`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
-Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
-status means the tests passed. Stage 0 does not verify source contracts
-or borrowing. Use trusted local fixtures only.
+A successful test exits with zero. This build skips proofs. Use trusted
+local fixtures only.
+
+Integer reports cover signed and unsigned 128-bit values. A 40-byte buffer fits the smallest signed value including its minus sign.
+
+Cloning `Chain` copies the current traversal position without copying the errors. `nth` and `nth_back` consume skipped frames and the returned frame. An out-of-range index exhausts that iterator.
+
+`rev()` reverses the remaining traversal, and `size_hint()` returns
+`(len, Some(len))`. `Chain::default()` is empty. Use `Error::source()`
+for the first cause after the outer display frame. Continue with
+`Frame::source()` until it returns `core::Option::None`. A frame borrows
+the error independently of the iterator that produced it.
+
+`frame.is::<T>()` and `frame.downcast_ref::<T>()` inspect only the error
+at that depth. For example, a transparent wrapper occupies its wrapped
+error's position, and the next frame is the wrapped error's source.
+A failed lookup returns `Mismatch`. For typed context labels and mutable
+or consuming access, use the whole error's downcast methods instead.
+
+Generated errors and built-in numeric causes support frame lookup. A
+custom static leaf can include `rift::leaf_frame!();` inside its `Report`
+implementation. A custom wrapper can implement `Report::project_frame`
+to return `Projection::new(self)` at index zero and delegate later indices
+to its source. This supports typed and boxed chains. Implementing only
+`Report::frame_ref` supports typed chains. Reports without either hook, borrowed text
+and label frames still render and participate in traversal, but return
+`Mismatch` on frame lookup. See [the source tests](tests/derive.rt) for
+the same transparent and named wrapper cases as Rust's thiserror.
+
+
+`render_debug` matches Anyhow's cause indentation, including continuation lines and unnumbered single causes. It omits backtraces. `render_pretty` retains its original numbered layout.
+
+Message-free `ensure!(condition)` returns `Error<Condition>` with the
+condition text. Comparisons such as `ensure!(reply.code() == 200)` and
+`ensure!(a + b * 2 <= limit)` evaluate each operand once, in order. The
+diagnostic includes both values if the detail fits 96 bytes. This requires
+a shared operand type implementing `Report`. The macro scans top-level
+tokens and leaves parenthesized groups intact. Logical operators, control
+flow, explicit generic calls and top-level `|` fall back to expression-only
+diagnostics. Logical conditions preserve short-circuit evaluation.
+Rift uses its bootstrap compiler’s expression spelling and `Report`
+rendering, which can differ from Rust’s `stringify!` and `Debug`.
+
+### Passing a typed cause to a macro
+
+`rift::format_err!` is an alias for `rift::anyhow!`. It supports the same
+typed causes, single messages and 256-byte formatted messages.
+
+Single-expression `anyhow!` and `bail!` accept borrowed byte messages,
+owned messages, existing Rift errors, and causes declared with Rift's
+error macros. Passing an existing error preserves its context chain.
+For a custom cause implementing `Report`, use
+`rift::impl_into_error!(MyCause)` or implement `IntoError` directly.
+The resulting `Error<E>` retains its concrete cause type. Downcasts
+remain restricted to declared source paths.
+
+A field named `source` supplies the cause by default. An explicit
+`#[source]` takes precedence in either declaration order. For example,
+`Request { id: u32, source: ParseIntError }` adds the parse error to
+the chain even when the label only mentions the ID. Including
+`{source}` in the template renders the first source frame in that
+label. A sole field marked `#[from]` generates a conversion and also
+acts as the source. See [nested named sources](tests/derive.rt).
+
+### Formatting a report in a template
+
+For an error with context, `{}` now displays the outermost frame.
+Use `{:#}` to include the chain, which was the previous default for
+templates. Direct `render` still writes the full report. `{:?}` uses
+the multiline cause layout of `render_debug`. `{:#?}` writes nested
+context and source blocks with quoted display text, matching anyhow
+for string messages. Typed leaves use their display text by default
+because Rattle has no general Rust Debug implementation. Override
+`Report::describe_debug` to customize that representation.
+See [format examples](tests/named.rt).
+
+### Named error structs and conversions
+
+```rust
+rift::error_struct! {
+    #[error(b"request {id}")]
+    pub struct Request { pub id: u32, source: ParseIntError }
+}
+
+rift::error_enum! {
+    enum App {
+        #[error(b"network: {cause}")]
+        Network { #[from] cause: Request },
+        #[error(b"missing")]
+        Missing,
+    }
+}
+```
+
+The struct macro accepts named fields with the same source selection and
+formatting rules as an enum variant. A single named `#[from]` field
+generates FromError, supports ResultExt::convert and registers a typed
+downcast. Additional fields on such a conversion are rejected. Use
+`#[source]` instead when the caller must supply other fields.
+For optional causes, use `Option<E>`. A missing cause leaves just the
+outer label. A conversion into a sole `#[from] Option<E>` field wraps
+the supplied `E` in `Some`. A failed owned downcast preserves the
+original error, including an empty field.
+
+A single-field `#[error(transparent)]` wrapper forwards the inner frames
+without adding a label or requiring a source annotation. An enum-wide
+`#[error(b"failure {0}_{1}")]` supplies a default message for variants
+that omit their own attribute. Individual variants can override it
+with a message or `#[error(transparent)]`.
+See [optional causes and wrappers](tests/optional.rt).
+[The conversion tests](tests/derive.rt) check nested rendering, mutable
+access and recovery of the original error on a failed downcast.
+
+### Positional error fields
+
+`error_enum!` accepts ordinary tuple variants with one to eight fields.
+For example, `#[error(b"unexpected {0:#x}")] Code(u32)` formats a code
+in hexadecimal. Numbered placeholders can reorder fields and use the
+same format options as `rift::format!`. Plain tuple fields do not add
+causes. Mark one field in any position with `#[source]` to combine a
+cause with other data. A conversion with `#[from]` requires a single
+field.
+
+`error_struct!` supports unit and tuple errors as well as named fields.
+Use `#[error(b"missing")] struct Missing;` for a unit error or
+`#[error(b"range {0}..{1}")] struct Bounds(u32, u32);` for up to eight
+positional fields. A single tuple field marked `#[source]` contributes
+a cause. Marking it `#[from]` also implements conversion and downcasting.
+See [typed struct examples](tests/derive.rt).
+
+`Error::msg` uses `IntoError` and retains the concrete message type.
+Integer and boolean values support typed recovery through context,
+including mutation via `downcast_mut`. Borrowed text is stored in
+`Text` and can be recovered as `&[u8; M]` with its original length.
+An owned formatted message can be recovered as `Owned<N>` with its
+original capacity. Downcasts still require a registered target type.
+
+Native `&str` now works in `Error::msg`, single-expression `anyhow!` and
+`bail!`, and as a formatting argument. Format patterns remain byte arrays.
+Display precision counts Unicode scalars. Debug strings escape ASCII
+controls, quotes and backslashes. Unicode printability tables are omitted.
+
+`Error::context` and `Result::context` use `ContextLabel` to accept
+`&str` and `Owned<N>` while keeping the existing `Field` return type
+for byte labels. Code that specified the byte length via turbofish
+should let the label type be inferred. Read a wrapper's label via
+`as_ref().context`. The outermost matching typed label shadows an
+inner label or cause of the same type during a downcast.
+
+### Typed context labels
+
+`Error::context` and `Result::context` also accept integer and boolean
+values and concrete types registered by `impl_into_error!`, including
+`error_struct!` and `error_enum!` types. Registration requires `Drop`
+and supplies the `ContextLabel` implementation. For a standalone label
+implementing `Report` and `Drop`, use `rift::context_label!(Worker);`
+once. Omit that registration if the type already implements the trait.
+
+Use `is`, `downcast_ref`, `downcast_mut` and `downcast` to search typed
+labels from the outside in, then the cause and its registered projections.
+A missing target returns a mismatch or the unchanged owned error.
+Use `error.into_inner().into_parts()` to retain both label and cause.
+
+```rattle
+fn main() -> u8 {
+    let mut error = rift::Error::msg(17u64).context(42u32);
+    match error.downcast_mut::<u32>() {
+        Ok(label) => *label = 43, Err(_) => return 1,
+    }
+    if *error.root_cause() != 17 { return 2; }
+    match error.downcast::<u32>() { Ok(43) => 0, _ => 3 }
+}
+```
+
+The [recovery tests](tests/recovery.rt) cover mutation, repeated types,
+nested errors, lazy labels, same-size distinct types and drop order
+against [anyhow](https://github.com/dtolnay/anyhow/blob/master/tests/test_downcast.rs).
+Rift also exposes immediate `#[from]` sources inside generated wrappers.
+Manually adding a variant projection with `downcast!(Enum::Variant, Ty)`
+only adds it to the bare cause's lookup table.
+
+Typed lookup through `ContextError` needs static labels and targets
+supported by the compiler's type identity mechanism. Use Rift's
+[bootstrap core](bootstrap/core/any.rt) with the supplied manifest.
+It compares compiler witness tables before retyping a borrow or moving
+a value. The standalone helpers are specific to this bootstrap core.
+The self-hosted `--unproved` build does not verify their unsafe operations.
+
+Built-in scalar causes, static strings, static byte messages, owned
+messages and generated errors supply `downcast::ContextSource`. For a
+custom static leaf, `rift::downcast!(MyError)` registers both lookups.
+If you implement `Downcast` by hand, use `rift::context_sources!(MyError,
+MySource)` once to list the supported immediate sources. The error itself
+is included automatically. Byte-array context uses `Field` and remains
+transparent to lookup. For a non-static typed label or borrowed message,
+use the concrete wrapper's fields or `into_parts()` instead of dynamic
+lookup. Rendering and direct access still work with borrowed data.
+
+## Finding where an error began
+
+Call `error.origin()` on a reportable `Error` or a `BoxError` to borrow
+the first known `Location`. The `anyhow!`, `format_err!`, `ensure!`,
+`bail!` and `with_context!` macros record their outer call site. Use
+`Error::new(cause).with_origin(rift::location!())` to opt in at a
+constructor. A plain constructor has no call site of its own.
+
+A location displays as `file:line:column`. Its accessors expose the
+compiler's file and module paths and one-based line and column. Context,
+generated source wrappers, failed downcasts and both box conversions
+preserve the original site. Custom wrappers can forward `Report::origin`.
+Only format the location explicitly if build paths are safe to disclose.
+
+Both error types expose `backtrace()`. As in Rattle's standard library,
+`Backtrace::capture()` reports `BacktraceStatus::Disabled` regardless of
+the environment. Forced capture reports `Unsupported`. There are no
+stack frames. Error display and debug output stay unchanged.
+
+## Returning unrelated errors
+
+Use `BoxError` when a single return type must cover several unrelated
+owned reports. The ordinary `Error<E>` path still needs no heap storage.
+
+```rattle
+fn failure(network: bool) -> Result<rift::BoxError, isize> {
+    if network { rift::BoxError::new(-111isize) }
+    else { rift::BoxError::new(rift::ParseIntError::Empty) }
+}
+```
+
+`BoxError::new` and its consuming `context` require static reports with
+`Drop`. Each call maps a page-rounded block on Linux and consumes its
+inputs even on failure (-12 for allocation failure, -75 for unsupported
+size or alignment). Destruction walks the list iteratively. Recovery
+searches from the outermost label inward using compiler type identity.
+A failed owned downcast returns the original box. A successful one
+releases the rest of the chain. Use `Error::from_boxed` to wrap the box
+with the typed API.
+
+As in [anyhow's boxed conversions](https://docs.rs/anyhow/latest/anyhow/struct.Error.html),
+`into_boxed_dyn_error` hides the concrete error from downcasts while
+`reallocate_into_boxed_dyn_error_without_backtrace` keeps it accessible.
+Both allocate here. Rift has no backtrace capture or Send/Sync guarantee.
+For both conversions, use `source()`, `root_cause()` or `chain()` and
+`Frame::downcast_ref` to borrow typed causes inside a preassembled report.
+Transparent wrappers forward the wrapped error's sources. The box's own
+downcasts still target explicitly boxed values and labels. Attach labels
+after boxing for mutable or owned recovery.
+`root_cause()` returns a frame or `End` for an empty custom report.
+Each boxed value has 4096 bytes of rendering scratch space, in addition
+to the caller's output bound. Overflow leaves the destination unchanged.

@@ -11,6 +11,7 @@ pub struct FormatError {
 }
 
 impl Report for FormatError {
+    crate::leaf_frame!();
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         match self.kind {
             FormatErrorKind::InvalidPlaceholder => out.text(b"invalid placeholder"),
@@ -34,6 +35,7 @@ impl Formatted {
 }
 
 impl Report for Formatted {
+    crate::leaf_frame!();
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         match self { Formatted::Message(text) => text.describe(out), Formatted::Invalid(e) => e.describe(out) }
     }
@@ -98,11 +100,13 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
         loop {
             let at = match self.scan() { Ok(i) => i, Err(e) => return Err(e) };
             if at == M { break; }
-            let key = match crate::arguments::Key::read(self.pattern, &mut self.cursor, &mut implicit) {
+            let key = match crate::arguments::Key::read(self.pattern, &mut self.cursor, &mut implicit, &mut args) {
                 Ok(k) => k, Err(e) => return Err(e),
             };
-            if !args.write(&key, self.pattern, 0, &mut self.output) {
-                return Err(FormatError { offset: at, kind: FormatErrorKind::MissingArgument });
+            match args.write_checked(&key, self.pattern, 0, &mut self.output) {
+                Err(e) => return Err(e),
+                Ok(false) => return Err(FormatError { offset: at, kind: FormatErrorKind::MissingArgument }),
+                Ok(true) => {},
             }
             if self.output.full {
                 return Err(FormatError { offset: at, kind: FormatErrorKind::Capacity });
@@ -123,7 +127,7 @@ impl<'a, const M: usize, const N: usize> Template<'a, M, N> {
             self.status = Err(FormatError { offset: M, kind: FormatErrorKind::ExtraArgument });
             return;
         }
-        value.describe(&mut self.output);
+        value.describe_at(0, &mut self.output);
         if self.output.full {
             self.status = Err(FormatError { offset: at, kind: FormatErrorKind::Capacity });
         }

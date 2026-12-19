@@ -12,17 +12,49 @@ pub trait RootCause {
 #[derive(Drop)]
 pub struct Error<E> {
     inner: E,
+    diagnostics: crate::backtrace::Diagnostics,
 }
 
 impl<E> Error<E> {
-    pub fn new(inner: E) -> Error<E> { Error { inner } }
+    pub fn new(inner: E) -> Error<E> { Error { inner, diagnostics: crate::backtrace::Diagnostics::new() } }
+    pub(crate) fn diagnostics(&self) -> crate::backtrace::Diagnostics { self.diagnostics }
+    pub(crate) fn restore(inner: E, diagnostics: crate::backtrace::Diagnostics) -> Self {
+        Error { inner, diagnostics }
+    }
+    pub fn backtrace(&self) -> &crate::Backtrace { &self.diagnostics.trace }
+    pub fn with_origin(mut self, location: crate::Location) -> Self {
+        self.diagnostics.record(location);
+        self
+    }
     pub fn as_ref(&self) -> &E { &self.inner }
     pub fn as_mut(&mut self) -> &mut E { &mut self.inner }
     pub fn into_inner(self) -> E { self.inner }
 
-    pub fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Error<Field<'a, E, M>> {
-        Error::new(Field { name: label, cause: self.inner })
+    pub fn context<C: ContextLabel<E>>(self, label: C) -> Error<C::Wrapped> {
+        Error::restore(label.wrap(self.inner), self.diagnostics)
     }
+}
+
+/// Keep byte-array context source-compatible with Field while allowing
+/// borrowed strings and typed labels to preserve their own representation.
+pub trait ContextLabel<E>: Drop {
+    type Wrapped;
+    fn wrap(self, cause: E) -> Self::Wrapped;
+}
+
+impl<'a, E, const M: usize> ContextLabel<E> for &'a [u8; M] {
+    type Wrapped = Field<'a, E, M>;
+    fn wrap(self, cause: E) -> Self::Wrapped { Field { name: self, cause } }
+}
+
+impl<'a, E> ContextLabel<E> for &'a str {
+    type Wrapped = ContextError<&'a str, E>;
+    fn wrap(self, cause: E) -> Self::Wrapped { ContextError { context: self, cause } }
+}
+
+impl<E, const N: usize> ContextLabel<E> for crate::Owned<N> {
+    type Wrapped = ContextError<crate::Owned<N>, E>;
+    fn wrap(self, cause: E) -> Self::Wrapped { ContextError { context: self, cause } }
 }
 
 impl<E: RootCause> Error<E> {
@@ -45,14 +77,33 @@ impl<'a, E, const M: usize> Field<'a, E, M> {
 }
 
 impl<E: Report> Report for Error<E> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { self.inner.describe(out); }
     fn depth(&self) -> usize { self.inner.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        self.inner.frame_ref::<T>(index)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        self.inner.project_frame(index)
+    }
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         self.inner.describe_at(index, out);
     }
 }
 
 impl<E: Report> Error<E> {
+    pub fn origin(&self) -> core::Option<&crate::Location> {
+        match self.inner.origin() {
+            core::Option::Some(location) => core::Option::Some(location),
+            core::Option::None => self.diagnostics.origin(),
+        }
+    }
+
+    pub fn source(&self) -> core::Option<Frame<'_, E>> {
+        if self.inner.depth() < 2 { return core::Option::None; }
+        core::Option::Some(Frame { source: &self.inner, index: 1 })
+    }
+
     pub fn chain(&self) -> Chain<'_, E> { chain(&self.inner) }
 
     pub fn display(&self) -> Frame<'_, E> {
@@ -65,6 +116,9 @@ impl<E: Report> Error<E> {
 pub struct Text<'a, const M: usize> { pub bytes: &'a [u8; M] }
 
 impl<'a, const M: usize> Report for Text<'a, M> {
+    fn describe_precision<const N: usize>(&self, out: &mut Message<N>, limit: usize, _alternate: bool) {
+        out.text_prefix(self.bytes, M, limit);
+    }
     fn describe<const N: usize>(&self, out: &mut Message<N>) { out.text(self.bytes); }
 }
 
@@ -73,21 +127,29 @@ impl<'a, const M: usize> RootCause for Text<'a, M> {
     fn root_cause(&self) -> &Text<'a, M> { self }
 }
 
-impl<'a, const M: usize> Error<Text<'a, M>> {
-    pub fn msg(bytes: &'a [u8; M]) -> Error<Text<'a, M>> { Error::new(Text { bytes }) }
+impl<E> Error<E> {
+    pub fn msg<T: IntoError<Cause = E>>(message: T) -> Error<E> { message.into_error() }
 }
 
 pub fn anyhow<'a, const M: usize>(bytes: &'a [u8; M]) -> Error<Text<'a, M>> {
     Error::msg(bytes)
 }
 
-/// Import Context for the Result extension. Lazy labels use with_context!.
+/// Lazy context is evaluated only on failure.
 pub trait Context<T, E> {
-    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>>;
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<ContextError<C, E>>>;
+    fn context<C: ContextLabel<E>>(self, label: C) -> Result<T, Error<C::Wrapped>>;
 }
 
 impl<T, E> Context<T, E> for Result<T, E> {
-    fn context<'a, const M: usize>(self, label: &'a [u8; M]) -> Result<T, Error<Field<'a, E, M>>> {
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<ContextError<C, E>>> {
+        match self {
+            Ok(value) => Ok(value),
+            Err(source) => Err(Error::new(source).context_owned(make())),
+        }
+    }
+
+    fn context<C: ContextLabel<E>>(self, label: C) -> Result<T, Error<C::Wrapped>> {
         match self {
             Ok(value) => Ok(value),
             Err(source) => Err(Error::new(source).context(label)),
@@ -97,6 +159,23 @@ impl<T, E> Context<T, E> for Result<T, E> {
 
 #[derive(Drop)]
 pub struct Frame<'a, E> { source: &'a E, index: usize }
+
+impl<'a, E: Report> Frame<'a, E> {
+    pub fn source(&self) -> core::Option<Frame<'a, E>> {
+        if self.index + 1 >= self.source.depth() { return core::Option::None; }
+        core::Option::Some(Frame { source: self.source, index: self.index + 1 })
+    }
+
+    pub fn downcast_ref<T: core::any::Any>(&self) -> Result<&'a T, crate::Mismatch> {
+        self.source.frame_ref::<T>(self.index)
+    }
+
+    pub fn is<T: core::any::Any>(&self) -> bool {
+        match self.downcast_ref::<T>() { Ok(_) => true, Err(_) => false }
+    }
+
+    pub fn first(source: &'a E) -> Self { Frame { source, index: 0 } }
+}
 
 impl<'a, E: Report> Report for Frame<'a, E> {
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
@@ -112,27 +191,51 @@ pub struct Chain<'a, E> {
     source: &'a E,
     front: usize,
     back: usize,
+    reversed: bool,
 }
 
 pub fn chain<E: Report>(source: &E) -> Chain<'_, E> {
-    Chain { source, front: 0, back: source.depth() }
+    Chain { source, front: 0, back: source.depth(), reversed: false }
 }
 
 impl<'a, E> Chain<'a, E> {
     pub fn len(&self) -> usize { self.back - self.front }
     pub fn is_empty(&self) -> bool { self.front == self.back }
 
-    pub fn next(&mut self) -> Result<Frame<'a, E>, End> {
-        if self.front == self.back { return Err(End {}); }
-        let index = self.front;
-        self.front += 1;
+    pub fn clone(&self) -> Chain<'a, E> {
+        Chain { source: self.source, front: self.front, back: self.back, reversed: self.reversed }
+    }
+
+    pub fn size_hint(&self) -> (usize, core::Option<usize>) {
+        (self.len(), core::Option::Some(self.len()))
+    }
+
+    pub fn rev(mut self) -> Self {
+        self.reversed = !self.reversed;
+        self
+    }
+
+    fn take_at(&mut self, n: usize, back: bool) -> Result<Frame<'a, E>, End> {
+        if n >= self.len() { self.front = self.back; return Err(End {}); }
+        let index = if back {
+            self.back -= n + 1;
+            self.back
+        } else {
+            self.front += n + 1;
+            self.front - 1
+        };
         Ok(Frame { source: self.source, index })
     }
 
-    pub fn next_back(&mut self) -> Result<Frame<'a, E>, End> {
-        if self.front == self.back { return Err(End {}); }
-        self.back -= 1;
-        Ok(Frame { source: self.source, index: self.back })
+    pub fn nth(&mut self, n: usize) -> Result<Frame<'a, E>, End> { self.take_at(n, self.reversed) }
+    pub fn nth_back(&mut self, n: usize) -> Result<Frame<'a, E>, End> { self.take_at(n, !self.reversed) }
+    pub fn next(&mut self) -> Result<Frame<'a, E>, End> { self.nth(0) }
+    pub fn next_back(&mut self) -> Result<Frame<'a, E>, End> { self.nth_back(0) }
+}
+
+impl Chain<'static, ()> {
+    pub fn default() -> Self {
+        Chain { source: &(), front: 0, back: 0, reversed: false }
     }
 }
 
@@ -151,6 +254,7 @@ impl<C, E: RootCause> RootCause for ContextError<C, E> {
 }
 
 impl<C: Report, E: Report> Report for ContextError<C, E> {
+    fn origin(&self) -> core::Option<&crate::Location> { self.cause.origin() }
     fn describe<const N: usize>(&self, out: &mut Message<N>) {
         self.context.describe(out);
         out.text(b": ");
@@ -158,6 +262,14 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
     }
 
     fn depth(&self) -> usize { 1 + self.cause.depth() }
+    fn frame_ref<T: core::any::Any>(&self, index: usize) -> Result<&T, crate::Mismatch> {
+        if index == 0 { return Err(crate::Mismatch {}); }
+        self.cause.frame_ref::<T>(index - 1)
+    }
+    fn project_frame(&self, index: usize) -> Result<crate::Projection<'_>, crate::Mismatch> {
+        if index == 0 { return Err(crate::Mismatch {}); }
+        self.cause.project_frame(index - 1)
+    }
 
     fn describe_at<const N: usize>(&self, index: usize, out: &mut Message<N>) {
         if index == 0 { self.context.describe(out); }
@@ -167,6 +279,181 @@ impl<C: Report, E: Report> Report for ContextError<C, E> {
 
 impl<E> Error<E> {
     pub fn context_owned<C: Report>(self, context: C) -> Error<ContextError<C, E>> {
-        Error::new(ContextError { context, cause: self.inner })
+        Error::restore(ContextError { context, cause: self.inner }, self.diagnostics)
     }
+}
+
+pub trait OptionContext<T> {
+    fn context<C: Report + Drop>(self, label: C) -> Result<T, Error<C>>;
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<C>>;
+}
+
+impl<T> OptionContext<T> for core::Option<T> {
+    fn context<C: Report + Drop>(self, label: C) -> Result<T, Error<C>> {
+        match self {
+            core::Option::Some(value) => Ok(value),
+            core::Option::None => Err(Error::new(label)),
+        }
+    }
+
+    fn with_context<C: Report>(self, make: fn() -> C) -> Result<T, Error<C>> {
+        match self {
+            core::Option::Some(value) => Ok(value),
+            core::Option::None => Err(Error::new(make())),
+        }
+    }
+}
+
+/// Static spelling of a failed condition, captured without allocating.
+#[derive(Drop)]
+pub struct Condition {
+    pub expression: &'static str,
+    detail: core::Option<crate::Owned<96>>,
+}
+
+impl Condition {
+    pub fn new(expression: &'static str) -> Condition {
+        Condition { expression, detail: core::Option::None }
+    }
+
+    pub fn comparison<T: Report>(expression: &'static str, left: &T, right: &T) -> Condition {
+        let mut out = Message::<96>::new();
+        out.text(b" (");
+        left.describe(&mut out);
+        out.text(b" vs ");
+        right.describe(&mut out);
+        out.byte(41);
+        match out.finish() {
+            Ok(detail) => Condition { expression, detail: core::Option::Some(detail) },
+            Err(_) => Condition::new(expression),
+        }
+    }
+}
+
+impl Report for Condition {
+    crate::leaf_frame!();
+    fn describe<const N: usize>(&self, out: &mut Message<N>) {
+        out.text(b"Condition failed: `");
+        let mut i = 0usize;
+        while i < self.expression.len() {
+            let ch = self.expression.as_bytes()[i];
+            // The bootstrap stringify joins a call's closing parenthesis
+            // directly to the comparison operator.
+            if i > 0 && self.expression.as_bytes()[i - 1] == b')'
+                && (ch == b'<' || ch == b'>' || ch == b'=' || ch == b'!') {
+                out.byte(32);
+            }
+            // Expanded token trees add spaces after unary operators and
+            // before index brackets. Preserve binary arithmetic spacing.
+            if ch == 32 && i > 0 && i + 1 < self.expression.len() {
+                let prev = self.expression.as_bytes()[i - 1];
+                let next = self.expression.as_bytes()[i + 1];
+                if next == b'[' && ((prev >= b'a' && prev <= b'z')
+                    || (prev >= b'A' && prev <= b'Z') || (prev >= b'0' && prev <= b'9') || prev == b'_') {
+                    i += 1;
+                    continue;
+                }
+                if prev == b'*' || prev == b'-' || prev == b'!' {
+                    let unary = i == 1 || (i >= 3 && self.expression.as_bytes()[i - 2] == 32
+                        && (self.expression.as_bytes()[i - 3] == b'='
+                            || self.expression.as_bytes()[i - 3] == b'<'
+                            || self.expression.as_bytes()[i - 3] == b'>'));
+                    if unary { i += 1; continue; }
+                }
+            }
+            out.byte(ch);
+            i += 1;
+        }
+        out.byte(96);
+        if let core::Option::Some(detail) = &self.detail { detail.describe(out); }
+    }
+}
+
+impl RootCause for Condition {
+    type Root = Condition;
+    fn root_cause(&self) -> &Condition { self }
+}
+
+/// Conversion used by single-expression anyhow! and bail! calls.
+pub trait IntoError {
+    type Cause;
+    fn into_error(self) -> Error<Self::Cause>;
+}
+
+pub fn into_error<T: IntoError>(value: T) -> Error<T::Cause> {
+    value.into_error()
+}
+
+impl<'a, const M: usize> IntoError for &'a [u8; M] {
+    type Cause = Text<'a, M>;
+    fn into_error(self) -> Error<Self::Cause> { Error::new(Text { bytes: self }) }
+}
+
+impl<E> IntoError for Error<E> {
+    type Cause = E;
+    fn into_error(self) -> Error<E> { self }
+}
+
+impl<const N: usize> IntoError for crate::Owned<N> {
+    type Cause = crate::Owned<N>;
+    fn into_error(self) -> Error<Self::Cause> { Error::new(self) }
+}
+
+/// Register a concrete application type as a typed context label.
+#[macro_export]
+macro_rules! context_label {
+    ($ty:ty) => {
+        impl<RiftCause> $crate::ContextLabel<RiftCause> for $ty {
+            type Wrapped = $crate::ContextError<$ty, RiftCause>;
+            fn wrap(self, cause: RiftCause) -> Self::Wrapped {
+                $crate::ContextError { context: self, cause }
+            }
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! impl_into_error {
+    ($ty:ty) => {
+        $crate::context_label!($ty);
+        impl $crate::IntoError for $ty {
+            type Cause = $ty;
+            fn into_error(self) -> $crate::Error<Self::Cause> { $crate::Error::new(self) }
+        }
+    };
+}
+
+crate::impl_into_error!(crate::ParseIntError);
+crate::impl_into_error!(Condition);
+crate::impl_into_error!(crate::Formatted);
+
+
+macro_rules! scalar_message {
+    ($ty:ty) => {
+        crate::impl_into_error!($ty);
+        crate::downcast!($ty);
+        impl RootCause for $ty {
+            type Root = $ty;
+            fn root_cause(&self) -> &$ty { self }
+        }
+    };
+}
+
+scalar_message!(bool);
+scalar_message!(i8);
+scalar_message!(i16);
+scalar_message!(i32);
+scalar_message!(i64);
+scalar_message!(i128);
+scalar_message!(isize);
+scalar_message!(u8);
+scalar_message!(u16);
+scalar_message!(u32);
+scalar_message!(u64);
+scalar_message!(u128);
+scalar_message!(usize);
+
+impl<'a> IntoError for &'a str {
+    type Cause = &'a str;
+    fn into_error(self) -> Error<Self::Cause> { Error::new(self) }
 }

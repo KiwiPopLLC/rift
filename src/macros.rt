@@ -1,26 +1,125 @@
 //! Early return and lazy context. Labels are byte arrays borrowed by the error.
 #[macro_export]
+macro_rules! file { () => { builtin # file }; }
+#[macro_export]
+macro_rules! line { () => { builtin # line }; }
+#[macro_export]
+macro_rules! column { () => { builtin # column }; }
+#[macro_export]
+macro_rules! module_path { () => { builtin # module_path }; }
+
+#[macro_export]
+macro_rules! location {
+    () => { $crate::Location::new($crate::file!(), $crate::line!(),
+        $crate::column!(), $crate::module_path!()) };
+}
+
+#[macro_export]
 macro_rules! anyhow {
     ($pattern:expr, $($arg:tt)+) => {
-        $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+)))
+        $crate::Error::new($crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+))).with_origin($crate::location!())
     };
-    ($message:expr) => { $crate::anyhow($message) };
+    ($message:expr $(,)?) => { $crate::chain::into_error($message).with_origin($crate::location!()) };
+}
+
+/// The same message, formatting and typed conversions as anyhow!.
+#[macro_export]
+macro_rules! format_err {
+    ($($args:tt)+) => { $crate::anyhow!($($args)+) };
 }
 
 #[macro_export]
 macro_rules! bail {
     ($pattern:expr, $($arg:tt)+) => { return Err($crate::anyhow!($pattern, $($arg)+)) };
-    ($message:expr) => { return Err($crate::anyhow($message)) };
+    ($message:expr $(,)?) => { return Err($crate::anyhow!($message)) };
 }
 
 #[macro_export]
 macro_rules! ensure {
+    (@compare [$($left:tt)+] $op:tt [$($right:tt)+]) => {{
+        let (actual, expected) = ($($left)+, $($right)+);
+        if actual $op expected {} else {
+            return Err($crate::Error::new($crate::Condition::comparison(
+                core::stringify!($($left)+ $op $($right)+), &actual, &expected
+            )).with_origin($crate::location!()));
+        }
+    }};
+    (@plain $condition:expr $(,)?) => {
+        if $condition {} else {
+            return Err($crate::Error::new($crate::Condition::new(core::stringify!($condition))).with_origin($crate::location!()));
+        }
+    };
+    // Groups are single token trees. Search only at the top level and
+    // fall back to the original expression for control flow, generics
+    // and logical operators on either side of the comparison.
+    (@scan [$($prefix:tt)*] [$($side:tt)*] $(,)?) => {
+        $crate::ensure!(@finish [$($prefix)*] [$($side)*])
+    };
+    (@finish [[$($left:tt)+] $op:tt] $right:tt) => {
+        $crate::ensure!(@compare [$($left)+] $op $right)
+    };
+    (@finish [] [$($condition:tt)+]) => { $crate::ensure!(@plain $($condition)+) };
+    (@fallback [] [$($side:tt)*] $($rest:tt)+) => {
+        $crate::ensure!(@plain $($side)* $($rest)+)
+    };
+    (@fallback [[$($left:tt)+] $op:tt] [$($side:tt)*] $($rest:tt)+) => {
+        $crate::ensure!(@plain $($left)+ $op $($side)* $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt && $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side && $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt || $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side || $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt if $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side if $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt match $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side match $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt while $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side while $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt break $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side break $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt return $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side return $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt :: < $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side :: < $($rest)+)
+    };
+    (@scan $prefix:tt $side:tt | $($rest:tt)+) => {
+        $crate::ensure!(@fallback $prefix $side | $($rest)+)
+    };
+    (@scan [] $side:tt == $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side ==] [] $($rest)+)
+    };
+    (@scan [] $side:tt != $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side !=] [] $($rest)+)
+    };
+    (@scan [] $side:tt <= $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side <=] [] $($rest)+)
+    };
+    (@scan [] $side:tt >= $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side >=] [] $($rest)+)
+    };
+    (@scan [] $side:tt < $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side <] [] $($rest)+)
+    };
+    (@scan [] $side:tt > $($rest:tt)+) => {
+        $crate::ensure!(@scan [$side >] [] $($rest)+)
+    };
+    (@scan $prefix:tt [$($side:tt)*] $next:tt $($rest:tt)*) => {
+        $crate::ensure!(@scan $prefix [$($side)* $next] $($rest)*)
+    };
     ($condition:expr, $pattern:expr, $($arg:tt)+) => {
         if $condition {} else { $crate::bail!($pattern, $($arg)+) }
     };
-    ($condition:expr, $message:expr) => {
+    ($condition:expr, $message:expr $(,)?) => {
         if $condition {} else { $crate::bail!($message) }
     };
+    ($($tokens:tt)+) => { $crate::ensure!(@scan [] [] $($tokens)+) };
 }
 
 #[macro_export]
@@ -30,13 +129,13 @@ macro_rules! with_context {
             Ok(value) => Ok(value),
             Err(source) => Err($crate::Error::new(source).context_owned(
                 $crate::Formatted::from_result($crate::format!(256, $pattern, $($arg)+))
-            )),
+            ).with_origin($crate::location!())),
         }
     };
     ($result:expr, $message:expr) => {
         match $result {
             Ok(value) => Ok(value),
-            Err(source) => Err($crate::Error::new(source).context($message)),
+            Err(source) => Err($crate::Error::new(source).context($message).with_origin($crate::location!())),
         }
     };
 }
@@ -50,7 +149,9 @@ macro_rules! error {
         pub struct $name {}
         $crate::downcast!($name);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            $crate::leaf_frame!();
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 out.text($label);
             }
@@ -64,7 +165,13 @@ macro_rules! error {
     ($name:ident, $source:ty, $label:expr) => {
         $crate::source_error!($name, $source);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
+            $crate::leaf_frame!(@wrapper this index {
+                $crate::downcast::Lookup::report(&this.0, index - 1)
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 out.text($label);
                 out.text(b": ");
@@ -82,7 +189,13 @@ macro_rules! error {
     (transparent $name:ident, $source:ty) => {
         $crate::source_error!($name, $source);
 
+        $crate::impl_into_error!($name);
         impl $crate::Report for $name {
+            fn origin(&self) -> core::Option<&$crate::Location> { $crate::Report::origin(&self.0) }
+            $crate::leaf_frame!(@wrapper this index {
+                $crate::downcast::Lookup::report(&this.0, index)
+            });
+
             fn describe<const N: usize>(&self, out: &mut $crate::Message<N>) {
                 $crate::Report::describe(&self.0, out);
             }
@@ -101,8 +214,9 @@ macro_rules! source_error {
     ($name:ident, $source:ty) => {
         #[derive(Drop)]
         pub struct $name($source);
-        $crate::downcast!($name);
+        $crate::downcast!(@exact $name);
         $crate::downcast!(struct $name, $source);
+        $crate::context_sources!($name, $source);
 
         impl $name {
             pub fn from(source: $source) -> $name { $name(source) }
