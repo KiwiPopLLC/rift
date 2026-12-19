@@ -2,6 +2,7 @@
 //! select a value from this list without erasing its type or allocating.
 use crate::{Report, Message, FormatError, FormatErrorKind};
 
+#[derive(Drop)]
 pub struct Key { start: usize, end: usize, index: usize }
 
 fn digit(byte: u8) -> bool { byte >= b'0' && byte <= b'9' }
