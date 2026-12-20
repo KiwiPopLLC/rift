@@ -1,6 +1,6 @@
 # Rift
 
-> **Developer preview · v0.1.0-preview.1** · [Install the libraries](https://github.com/KiwiPopLLC/raxum/tree/v0.1.0-preview.1/docs) · [Verification](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+> **Developer preview · v0.1.0-preview.1** · [Install the libraries](https://github.com/KiwiPopLLC/raxum/tree/main/docs) · [Verification](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
 
 Rift attaches typed error context to a [Rattle](https://github.com/anthropics/rattle)
 `Result`. A field label borrows its byte array, and the wrapper owns the
@@ -235,3 +235,7 @@ rattle build --unproved --library-crates core --crate-name app --output ./test-a
 ```
 
 Run `./test-app` on x86-64 Linux or `qemu-x86_64-static -cpu max ./test-app` on ARM64 Linux. A successful test exits with zero. This build skips proofs. Use trusted local inputs only.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for upstream attribution.
