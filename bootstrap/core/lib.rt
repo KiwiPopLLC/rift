@@ -8,8 +8,9 @@ pub mod prelude {
 #[derive(Drop)]
 pub enum Result<T, E> { Ok(T), Err(E) }
 #[lang = "drop"]
-pub trait Drop {
-    fn drop(&mut self);
+pub trait Drop<level m> {
+    ghost dropped: { Self → Type m } = { λ _. Unit {m} };
+    fn drop(&mut self) ensures { dropped self };
 }
 #[lang = "pin_ref"]
 pub struct PinRef<P> { pub reference: P }
