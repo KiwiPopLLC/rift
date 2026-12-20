@@ -1,9 +1,11 @@
 //! Sequential, indexed and named arguments rendered directly into caller-selected storage.
 use crate::{Owned, Message, Report, RootCause, TooSmall};
 
+impl core::clone::Clone for FormatErrorKind { fn clone(&self) -> Self { *self } }
 #[derive(Copy, Drop)]
 pub enum FormatErrorKind { InvalidPlaceholder, UnmatchedClose, MissingArgument, ExtraArgument, Capacity }
 
+impl core::clone::Clone for FormatError { fn clone(&self) -> Self { *self } }
 #[derive(Copy, Drop)]
 pub struct FormatError {
     pub kind: FormatErrorKind,
