@@ -41,6 +41,14 @@ does not fit, it returns `TooSmall` and leaves the destination unchanged.
 The [compiled tests](tests/main.rt) check nested context, the exact message,
 matching after rendering, insufficient capacity and the limits of `u32`.
 
+## Standard core on main
+
+For applications combining these libraries, use [crates-standard](crates-standard)
+with the pinned Rattle checkout at `../rattle` and the build command below.
+The same source builds with the local bootstrap and the upstream core.
+`FromError` re-exports `core::convert::From`, so derived conversions and
+the standard prelude agree on a single trait.
+
 ## Typed errors and context
 
 Import `rift::Context` to call `parse_u32(b"x").context(b"port")`. A failed

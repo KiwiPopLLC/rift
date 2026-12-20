@@ -1,9 +1,7 @@
 //! Declarative macros for application enums with typed sources.
 use crate::{Message, Report};
 
-pub trait FromError<E> {
-    fn from(source: E) -> Self;
-}
+pub use core::convert::From as FromError;
 
 pub trait ResultExt<T, E> {
     fn convert<F: FromError<E>>(self) -> Result<T, F>;

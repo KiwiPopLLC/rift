@@ -2,6 +2,7 @@
 //! owned extraction reconstructs the original error, including every label.
 use crate::{Error, Field, ContextError};
 
+impl core::clone::Clone for Mismatch { fn clone(&self) -> Self { *self } }
 #[derive(Copy, Drop)]
 pub struct Mismatch {}
 
